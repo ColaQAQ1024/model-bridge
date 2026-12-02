@@ -1,0 +1,28 @@
+Model Bridge
+============
+
+This product is a rebranded fork of the MIT-licensed project
+"oai-compatible-copilot" (https://github.com/JohnnyZ93/oai-compatible-copilot).
+
+Original work:
+  Copyright (c) 2025 Johnny Zhao
+  Licensed under the MIT License — see LICENSE.
+
+Modifications in this distribution:
+  Copyright (c) 2026 ColaQAQ1024
+  Licensed under the MIT License.
+
+The full MIT license text is reproduced in LICENSE and applies to both the
+original work and the modifications. The original copyright notice is retained
+as required by the license.
+
+Third-party components
+----------------------
+- @microsoft/tiktokenizer — MIT License, Microsoft Corporation.
+- o200k_base.tiktoken vocabulary file — BPE ranks distributed by OpenAI for
+  use with their tokenizer; see https://github.com/openai/tiktoken.
+- VS Code proposed API type definitions (src/vscode.proposed.*.d.ts) — MIT
+  License, Microsoft Corporation.
+
+Model metadata is fetched at runtime from https://models.dev/api.json and is
+not bundled with the extension.

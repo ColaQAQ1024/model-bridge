@@ -1,0 +1,1185 @@
+/* ============================================================================
+   Model Bridge — console
+   Design notes:
+   - Every colour resolves from a VS Code theme token, so the console follows
+     the user's light / dark / high-contrast theme. `color-scheme` is set on the
+     root so native controls, scrollbars and form widgets match too.
+   - Restrained palette: one accent, neutral surfaces, borders at >=3:1 against
+     their backdrop (WCAG 1.4.11). No decorative gradients in chrome.
+   - Motion is opt-in via prefers-reduced-motion and uses @starting-style.
+   ========================================================================== */
+
+:root {
+	/* Native widgets + scrollbars follow the same scheme as the page. */
+	color-scheme: light dark;
+
+	--mb-radius: 10px;
+	--mb-radius-sm: 7px;
+	--mb-radius-pill: 999px;
+
+	/* Surfaces and lines: derived from theme tokens, never hard-coded. */
+	--mb-bg: var(--vscode-editor-background);
+	--mb-surface: var(--vscode-sideBar-background, var(--vscode-editor-background));
+	--mb-surface-raised: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+	--mb-line: var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.35));
+	--mb-line-strong: var(--vscode-contrastBorder, var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.5)));
+	--mb-fill-subtle: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.1));
+	--mb-fill-hover: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.14));
+
+	--mb-fg: var(--vscode-foreground);
+	--mb-muted: var(--vscode-descriptionForeground);
+	--mb-accent: var(--vscode-button-background);
+	--mb-accent-fg: var(--vscode-button-foreground);
+	--mb-accent-hover: var(--vscode-button-hoverBackground, var(--vscode-button-background));
+	--mb-focus: var(--vscode-focusBorder, var(--vscode-button-background));
+	--mb-danger: var(--vscode-errorForeground, #f14c4c);
+	--mb-warning: var(--vscode-editorWarning-foreground, #cca700);
+
+	--mb-gap: 18px;
+	--mb-gutter: 28px;
+	--mb-max: 1120px;
+
+	/* Thumb is deliberately stronger than the track for 3:1 non-text contrast. */
+	--mb-scroll-thumb: var(--vscode-scrollbarSlider-hoverBackground, rgba(128, 128, 128, 0.55));
+	--mb-scroll-track: transparent;
+
+	accent-color: var(--mb-accent);
+	scrollbar-color: var(--mb-scroll-thumb) var(--mb-scroll-track);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+}
+
+body {
+	font-family: var(--vscode-font-family), "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+	font-size: var(--vscode-font-size, 13px);
+	line-height: 1.6;
+	color: var(--mb-fg);
+	background: var(--mb-bg);
+	text-rendering: optimizeLegibility;
+	-webkit-font-smoothing: antialiased;
+	overflow-wrap: break-word;
+	padding-bottom: 56px;
+}
+
+h1,
+h2,
+h3,
+p {
+	margin: 0;
+}
+
+/* -------------------------------------------------------------- masthead -- */
+.app-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--mb-gap);
+	padding: 14px var(--mb-gutter);
+	border-bottom: 1px solid var(--mb-line);
+	background: var(--mb-bg);
+}
+
+.brand {
+	display: flex;
+	align-items: center;
+	gap: 11px;
+	min-width: 0;
+}
+
+.brand-mark {
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	flex: 0 0 auto;
+	border-radius: 8px;
+	color: var(--mb-accent-fg);
+	background: var(--mb-accent);
+}
+
+.brand-text h1 {
+	font-size: 13.5px;
+	font-weight: 650;
+	letter-spacing: 0.01em;
+	line-height: 1.3;
+}
+
+.brand-text p {
+	font-size: 11.5px;
+	color: var(--mb-muted);
+	letter-spacing: 0.01em;
+}
+
+.header-actions {
+	display: flex;
+	gap: 8px;
+	flex: 0 0 auto;
+}
+
+/* ------------------------------------------------------------------- nav -- */
+.app-nav {
+	position: sticky;
+	top: 0;
+	z-index: 20;
+	display: flex;
+	gap: 2px;
+	padding: 0 var(--mb-gutter);
+	background: color-mix(in oklab, var(--mb-bg) 88%, var(--mb-muted) 12%);
+	border-bottom: 1px solid var(--mb-line);
+	container-type: inline-size;
+}
+
+.tab {
+	appearance: none;
+	position: relative;
+	margin: 0;
+	padding: 11px 14px 12px;
+	font: inherit;
+	font-size: 12.5px;
+	font-weight: 550;
+	color: var(--mb-muted);
+	background: none;
+	border: 0;
+	border-radius: 0;
+	cursor: pointer;
+	transition: color 0.15s ease;
+}
+
+.tab:hover {
+	color: var(--mb-fg);
+}
+
+/* The active indicator is a border, not a background, so it survives
+   forced-colors mode. Anchor positioning slides it between tabs. */
+.tab::after {
+	content: "";
+	position: absolute;
+	inset-block-end: -1px;
+	inset-inline: 14px;
+	height: 2px;
+	border-radius: 2px 2px 0 0;
+	background: transparent;
+}
+
+.tab.is-active {
+	color: var(--mb-fg);
+}
+
+.tab.is-active::after {
+	background: var(--mb-accent);
+}
+
+.tab:focus-visible {
+	outline: 2px solid var(--mb-focus);
+	outline-offset: -2px;
+	border-radius: var(--mb-radius-sm);
+}
+
+/* ------------------------------------------------------------------ main -- */
+.app-main {
+	max-width: var(--mb-max);
+	margin: 0 auto;
+	padding: 26px var(--mb-gutter) 0;
+}
+
+.tab-panel {
+	display: none;
+}
+
+.tab-panel.is-active {
+	display: block;
+}
+
+/* Entry only: the outgoing panel is swapped instantly rather than kept in flow,
+   because two stacked panels would push each other down for the duration of a
+   cross-fade. @starting-style supplies the values the entry transitions from,
+   since the browser skips the first update after display flips from none. */
+@starting-style {
+	.tab-panel.is-active {
+		opacity: 0;
+		translate: 0 4px;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.tab-panel.is-active {
+		transition:
+			opacity 0.18s ease-out,
+			translate 0.18s ease-out;
+	}
+}
+
+.tab-panel:focus-visible {
+	outline: none;
+}
+
+.panel-intro {
+	display: flex;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: var(--mb-gap);
+	margin-bottom: 22px;
+	flex-wrap: wrap;
+}
+
+.panel-intro h2 {
+	font-size: 19px;
+	font-weight: 620;
+	letter-spacing: -0.01em;
+	line-height: 1.35;
+}
+
+.panel-intro p {
+	margin-top: 5px;
+	max-width: 64ch;
+	font-size: 12.5px;
+	color: var(--mb-muted);
+	text-wrap: pretty;
+}
+
+.panel-intro-actions {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+/* ----------------------------------------------------------------- cards -- */
+.card {
+	border: 1px solid var(--mb-line);
+	border-radius: var(--mb-radius);
+	background: var(--mb-surface);
+	padding: 20px 22px;
+	margin-bottom: var(--mb-gap);
+}
+
+.card-title {
+	font-size: 12px;
+	font-weight: 650;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--mb-muted);
+	margin-bottom: 16px;
+}
+
+/* A hairline above the footer keeps the primary action visually anchored
+   without adding a raised surface. */
+.card-footer {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 20px;
+	padding-top: 16px;
+	border-top: 1px solid var(--mb-line);
+}
+
+/* ---------------------------------------------------------------- fields -- */
+.row {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+	gap: 18px 20px;
+	align-items: start;
+}
+
+.field {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.field-wide {
+	grid-column: span 2;
+}
+
+.field-description {
+	font-size: 11.5px;
+	line-height: 1.5;
+	color: var(--mb-muted);
+	margin: 0 0 8px;
+	text-wrap: pretty;
+}
+
+label {
+	display: block;
+	font-size: 12px;
+	font-weight: 550;
+	margin-bottom: 5px;
+	color: var(--mb-fg);
+}
+
+/* Shared control skin. Borders are the only boundary indicator, so they must
+   meet 3:1 against the surface (WCAG 1.4.11). */
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="search"],
+select,
+textarea {
+	width: 100%;
+	margin: 0;
+	padding: 7px 10px;
+	font-family: inherit;
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--vscode-input-foreground, var(--mb-fg));
+	background: var(--vscode-input-background, var(--mb-bg));
+	border: 1px solid var(--vscode-input-border, var(--mb-line-strong));
+	border-radius: var(--mb-radius-sm);
+	transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+textarea {
+	resize: vertical;
+	font-family: var(--vscode-editor-font-family, ui-monospace, monospace);
+	font-size: 12px;
+}
+
+input::placeholder,
+textarea::placeholder {
+	color: var(--vscode-input-placeholderForeground, var(--mb-muted));
+	opacity: 1;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+	outline: 2px solid var(--mb-focus);
+	outline-offset: 1px;
+	border-color: var(--mb-focus);
+	box-shadow: none;
+}
+
+/* Native validation, revealed only after the user has interacted. */
+input:user-invalid,
+select:user-invalid,
+textarea:user-invalid {
+	border-color: var(--mb-danger);
+}
+
+input:user-invalid:focus-visible,
+select:user-invalid:focus-visible,
+textarea:user-invalid:focus-visible {
+	outline-color: var(--mb-danger);
+}
+
+/* switch -------------------------------------------------------------- */
+.switch-field {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 7px 10px;
+	border: 1px solid var(--vscode-input-border, var(--mb-line-strong));
+	border-radius: var(--mb-radius-sm);
+	background: var(--vscode-input-background, var(--mb-bg));
+	cursor: pointer;
+	margin-bottom: 8px;
+}
+
+.switch-field span {
+	font-size: 12px;
+	font-weight: 550;
+}
+
+input.switch {
+	appearance: none;
+	width: 32px;
+	height: 18px;
+	flex: 0 0 auto;
+	margin: 0;
+	border-radius: var(--mb-radius-pill);
+	background: var(--mb-fill-subtle);
+	border: 1px solid var(--mb-line-strong);
+	position: relative;
+	cursor: pointer;
+	transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+input.switch::after {
+	content: "";
+	position: absolute;
+	inset-block-start: 2px;
+	inset-inline-start: 2px;
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	background: var(--mb-muted);
+	transition: translate 0.16s ease, background 0.16s ease;
+}
+
+input.switch:checked {
+	background: var(--mb-accent);
+	border-color: var(--mb-accent);
+}
+
+input.switch:checked::after {
+	translate: 14px 0;
+	background: var(--mb-accent-fg);
+}
+
+input.switch:focus-visible {
+	outline: 2px solid var(--mb-focus);
+	outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------- buttons -- */
+button {
+	appearance: none;
+	margin: 0;
+	padding: 6px 13px;
+	font: inherit;
+	font-size: 12.5px;
+	font-weight: 550;
+	line-height: 1.5;
+	white-space: nowrap;
+	border-radius: var(--mb-radius-sm);
+	border: 1px solid transparent;
+	cursor: pointer;
+	transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+button:focus-visible {
+	outline: 2px solid var(--mb-focus);
+	outline-offset: 1px;
+}
+
+.btn-primary,
+button:not(.btn-ghost):not(.btn-danger):not(.icon-button):not(.tab) {
+	color: var(--mb-accent-fg);
+	background: var(--mb-accent);
+}
+
+.btn-primary:hover,
+button:not(.btn-ghost):not(.btn-danger):not(.icon-button):not(.tab):hover {
+	background: var(--mb-accent-hover);
+}
+
+.btn-ghost,
+button.secondary {
+	color: var(--mb-fg);
+	background: transparent;
+	border-color: var(--mb-line-strong);
+}
+
+.btn-ghost:hover,
+button.secondary:hover {
+	background: var(--mb-fill-hover);
+}
+
+.btn-sm,
+button.small {
+	padding: 4px 10px;
+	font-size: 12px;
+}
+
+.btn-danger,
+button.danger {
+	color: var(--mb-danger);
+	background: transparent;
+	border-color: color-mix(in oklab, var(--mb-danger) 45%, transparent);
+}
+
+.btn-danger:hover,
+button.danger:hover {
+	background: color-mix(in oklab, var(--mb-danger) 12%, transparent);
+}
+
+button.loading {
+	position: relative;
+	pointer-events: none;
+	opacity: 0.65;
+}
+
+button.loading::after {
+	content: "";
+	position: absolute;
+	inset-block-start: 50%;
+	inset-inline-start: 50%;
+	width: 11px;
+	height: 11px;
+	margin: -6px 0 0 -6px;
+	border: 2px solid currentColor;
+	border-top-color: transparent;
+	border-radius: 50%;
+	animation: mb-spin 0.7s linear infinite;
+}
+
+@keyframes mb-spin {
+	to {
+		rotate: 360deg;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	button.loading::after {
+		animation-duration: 2s;
+	}
+}
+
+.actions {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.muted {
+	color: var(--mb-muted);
+	font-size: 12px;
+}
+
+/* ----------------------------------------------------------------- table -- */
+.table-container {
+	border: 1px solid var(--mb-line);
+	border-radius: var(--mb-radius);
+	background: var(--mb-surface);
+	overflow: auto;
+	margin-bottom: var(--mb-gap);
+	scrollbar-width: thin;
+}
+
+table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 12.5px;
+}
+
+thead th {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding: 9px 12px;
+	text-align: left;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	color: var(--mb-muted);
+	background: var(--mb-surface-raised);
+	border-bottom: 1px solid var(--mb-line);
+	white-space: nowrap;
+}
+
+tbody td {
+	padding: 8px 12px;
+	vertical-align: middle;
+	border-bottom: 1px solid var(--mb-line);
+}
+
+tbody tr:last-child td {
+	border-bottom: none;
+}
+
+tbody tr:hover {
+	background: var(--mb-fill-hover);
+}
+
+th.num,
+td.num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+td.action-buttons,
+th.action-buttons {
+	white-space: nowrap;
+	text-align: right;
+}
+
+.action-buttons button {
+	padding: 3px 9px;
+	font-size: 11.5px;
+	margin-inline-end: 4px;
+}
+
+.action-buttons button:last-child {
+	margin-inline-end: 0;
+}
+
+.no-data {
+	padding: 40px 12px;
+	text-align: center;
+	color: var(--mb-muted);
+}
+
+/* Controls that live inside table cells stay compact. */
+.model-input,
+.provider-input {
+	width: 100%;
+	margin: 0;
+	padding: 5px 8px;
+	font-size: 12px;
+}
+
+td .model-input,
+td .provider-input {
+	min-width: 108px;
+}
+
+/* ---------------------------------------------------------------- badges -- */
+.model-badges {
+	display: flex;
+	gap: 4px;
+	flex-wrap: wrap;
+}
+
+/* Badges pair a glyph with the label so meaning never relies on colour. */
+.model-badge,
+.badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 1px 8px;
+	border-radius: var(--mb-radius-pill);
+	font-size: 10.5px;
+	font-weight: 550;
+	letter-spacing: 0.01em;
+	white-space: nowrap;
+	color: var(--mb-muted);
+	background: transparent;
+	border: 1px solid var(--mb-line-strong);
+	vertical-align: middle;
+}
+
+.model-badge.vision,
+.badge.new,
+.badge.vision {
+	color: var(--mb-accent-fg);
+	background: var(--mb-accent);
+	border-color: var(--mb-accent);
+}
+
+.model-badge.no-tools,
+.badge.no-tools,
+.badge.stale {
+	color: var(--mb-warning);
+	border-color: color-mix(in oklab, var(--mb-warning) 55%, transparent);
+	background: transparent;
+}
+
+.badge.stale {
+	margin-inline-start: 6px;
+}
+
+/* ---------------------------------------------------------------- notices -- */
+.hint-banner {
+	padding: 10px 13px;
+	margin-bottom: var(--mb-gap);
+	border: 1px solid var(--mb-line);
+	border-inline-start: 2px solid var(--mb-accent);
+	border-radius: var(--mb-radius-sm);
+	background: var(--mb-surface);
+	font-size: 12px;
+	line-height: 1.6;
+	color: var(--mb-muted);
+}
+
+.hint-banner strong {
+	color: var(--mb-fg);
+	font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- toolbar -- */
+.model-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-bottom: 14px;
+	flex-wrap: wrap;
+}
+
+.search-shell {
+	flex: 1 1 260px;
+	max-width: 420px;
+}
+
+.search-shell input {
+	padding-inline-start: 10px;
+}
+
+.count-chip {
+	font-size: 11.5px;
+	color: var(--mb-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ form -- */
+.editor {
+	margin-top: 22px;
+}
+
+.form-container {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+/* fieldset gives each group a native legend, which screen readers announce
+   without extra ARIA. */
+.form-block {
+	min-width: 0;
+	margin: 0;
+	padding: 14px 16px 16px;
+	border: 1px solid var(--mb-line);
+	border-radius: var(--mb-radius-sm);
+	background: transparent;
+}
+
+.form-block legend {
+	padding-inline: 6px;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--mb-muted);
+}
+
+.advanced-settings {
+	padding-top: 4px;
+}
+
+#advancedSettingsContent > .form-block {
+	margin-top: 14px;
+}
+
+/* -------------------------------------------------------------- dropdown -- */
+.input-with-dropdown {
+	position: relative;
+}
+
+.model-input-dropdown {
+	position: absolute;
+	inset-block-start: calc(100% + 4px);
+	inset-inline: 0;
+	z-index: 30;
+	display: none;
+	max-height: 288px;
+	overflow: hidden;
+	background: var(--vscode-editorSuggestWidget-background, var(--mb-surface-raised));
+	border: 1px solid var(--vscode-editorSuggestWidget-border, var(--mb-line-strong));
+	border-radius: var(--mb-radius-sm);
+	box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.4);
+}
+
+.model-input-dropdown.show {
+	display: block;
+}
+
+.dropdown-header {
+	padding: 7px 11px;
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--mb-muted);
+	border-bottom: 1px solid var(--mb-line);
+}
+
+.dropdown-content {
+	max-height: 240px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+}
+
+.dropdown-option {
+	padding: 7px 11px;
+	font-size: 12.5px;
+	cursor: pointer;
+}
+
+.dropdown-option:hover,
+.dropdown-option.selected {
+	background: var(--vscode-list-hoverBackground, var(--mb-fill-hover));
+}
+
+.dropdown-option.error {
+	color: var(--mb-danger);
+	cursor: default;
+}
+
+/* --------------------------------------------------------------- message -- */
+.error-message {
+	display: flex;
+	gap: 8px;
+	padding: 10px 13px;
+	border: 1px solid var(--mb-danger);
+	border-radius: var(--mb-radius-sm);
+	background: color-mix(in oklab, var(--mb-danger) 10%, transparent);
+	color: var(--mb-fg);
+	font-size: 12.5px;
+	line-height: 1.55;
+}
+
+/* A glyph carries the meaning alongside the colour. */
+.error-message::before {
+	content: "!";
+	display: grid;
+	place-items: center;
+	flex: 0 0 auto;
+	width: 15px;
+	height: 15px;
+	margin-top: 2px;
+	border-radius: 50%;
+	font-size: 10px;
+	font-weight: 700;
+	color: var(--vscode-editor-background);
+	background: var(--mb-danger);
+}
+
+.error-message:empty {
+	display: none;
+}
+
+/* ----------------------------------------------------------------- modal -- */
+.modal-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 100;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	justify-items: center;
+	align-content: safe center;
+	padding: 20px;
+	background: color-mix(in oklab, #000 55%, transparent);
+	overflow: auto;
+}
+
+.modal {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	max-width: 680px;
+	min-height: min(540px, calc(100vh - 40px));
+	max-height: calc(100vh - 40px);
+	border: 1px solid var(--mb-line-strong);
+	border-radius: var(--mb-radius);
+	background: var(--mb-surface);
+	box-shadow: 0 24px 64px -20px rgba(0, 0, 0, 0.55);
+	overflow: hidden;
+}
+
+.modal-header {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 16px 20px;
+	border-bottom: 1px solid var(--mb-line);
+	flex: 0 0 auto;
+}
+
+.modal-header h3 {
+	font-size: 14.5px;
+	font-weight: 620;
+}
+
+.modal-subtitle {
+	margin-top: 3px;
+	font-size: 11.5px;
+	color: var(--mb-muted);
+}
+
+.icon-button {
+	flex: 0 0 auto;
+	padding: 1px 8px;
+	font-size: 19px;
+	line-height: 1.25;
+	color: var(--mb-muted);
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: var(--mb-radius-sm);
+}
+
+.icon-button:hover {
+	color: var(--mb-fg);
+	background: var(--mb-fill-hover);
+}
+
+.modal-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+	padding: 12px 20px;
+	border-bottom: 1px solid var(--mb-line);
+	flex: 0 0 auto;
+}
+
+.modal-toolbar input {
+	flex: 1 1 170px;
+	min-width: 0;
+}
+
+.modal-toolbar-actions {
+	display: flex;
+	gap: 6px;
+	flex: 0 0 auto;
+}
+
+.sync-status {
+	padding: 9px 20px;
+	font-size: 12px;
+	color: var(--mb-muted);
+	border-bottom: 1px solid var(--mb-line);
+	flex: 0 0 auto;
+}
+
+.sync-status.error {
+	color: var(--mb-fg);
+	border-inline-start: 2px solid var(--mb-danger);
+	background: color-mix(in oklab, var(--mb-danger) 10%, transparent);
+}
+
+.sync-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.sync-body {
+	flex: 1 1 0;
+	min-height: 96px;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.sync-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 6px 14px;
+	scrollbar-width: thin;
+}
+
+.sync-option {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 8px 10px;
+	border-radius: var(--mb-radius-sm);
+	border: 1px solid transparent;
+	cursor: pointer;
+}
+
+.sync-option:hover {
+	background: var(--mb-fill-hover);
+}
+
+.sync-option input[type="checkbox"] {
+	flex: 0 0 auto;
+	width: 14px;
+	height: 14px;
+	margin: 4px 0 0;
+	accent-color: var(--mb-accent);
+	cursor: pointer;
+}
+
+.sync-option-body {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.sync-option-title {
+	font-size: 12.5px;
+	font-weight: 550;
+}
+
+.sync-option-meta {
+	font-size: 11px;
+	color: var(--mb-muted);
+}
+
+.sync-empty {
+	padding: 32px 12px;
+	text-align: center;
+	color: var(--mb-muted);
+	font-size: 12.5px;
+}
+
+.sync-stale {
+	flex: 0 0 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	max-height: min(22vh, 190px);
+	overflow: hidden;
+	border-top: 1px solid var(--mb-line);
+}
+
+.sync-stale-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 7px 20px;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--mb-muted);
+	border-bottom: 1px solid var(--mb-line);
+	flex: 0 0 auto;
+}
+
+.sync-stale-toggle,
+.sync-update-toggle {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 11.5px;
+	font-weight: 400;
+	color: var(--mb-muted);
+	cursor: pointer;
+	margin: 0;
+}
+
+.sync-stale-toggle input,
+.sync-update-toggle input {
+	flex: 0 0 auto;
+	width: 14px;
+	height: 14px;
+	margin: 0;
+	accent-color: var(--mb-accent);
+	cursor: pointer;
+}
+
+.sync-stale-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 4px 14px 8px;
+	scrollbar-width: thin;
+}
+
+.modal-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 12px 20px;
+	border-top: 1px solid var(--mb-line);
+	background: var(--mb-surface);
+	flex: 0 0 auto;
+}
+
+.modal-footer-actions {
+	display: flex;
+	gap: 8px;
+}
+
+/* ------------------------------------------------------------ forced colors -- */
+/* High contrast: drop colour-driven decoration, keep native system borders. */
+@media (forced-colors: active) {
+	.brand-mark,
+	.badge.new,
+	.badge.vision,
+	.model-badge.vision,
+	input.switch:checked {
+		background: Highlight;
+		color: HighlightText;
+	}
+
+	.card,
+	.table-container,
+	.modal,
+	.form-block,
+	.hint-banner,
+	.model-input-dropdown {
+		border-color: CanvasText;
+	}
+
+	/* Gradients and shadows are stripped by the UA; ensure the focus ring is a
+	   real outline so it survives. */
+	:focus-visible {
+		outline: 2px solid Highlight;
+	}
+}
+
+/* -------------------------------------------------------------- legacy webkit -- */
+/* Fallback for engines without the standard scrollbar-* properties. */
+@supports not (scrollbar-color: auto) {
+	.table-container,
+	.sync-scroll,
+	.sync-list,
+	.sync-stale-list,
+	.dropdown-content {
+		scrollbar-width: auto;
+	}
+
+	::-webkit-scrollbar {
+		width: 10px;
+		height: 10px;
+	}
+
+	::-webkit-scrollbar-thumb {
+		background: var(--mb-scroll-thumb);
+		border-radius: var(--mb-radius-pill);
+	}
+
+	::-webkit-scrollbar-track {
+		background: transparent;
+	}
+}
+
+/* ------------------------------------------------------------- responsive -- */
+/* Container query on the tab bar itself: when the viewport is narrow the tabs
+   shed horizontal padding rather than forcing a horizontal scroll. */
+@container (max-width: 380px) {
+	.tab {
+		padding-inline: 10px;
+	}
+
+	.tab::after {
+		inset-inline: 10px;
+	}
+}
+
+@media (max-width: 760px) {
+	:root {
+		--mb-gutter: 16px;
+	}
+
+	.row {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.field-wide {
+		grid-column: auto;
+	}
+
+	.app-nav {
+		overflow-x: auto;
+	}
+
+	.header-actions .btn-ghost {
+		padding-inline: 9px;
+	}
+
+	.modal {
+		max-width: none;
+	}
+}
+
+@media (max-height: 520px) {
+	.modal-header,
+	.modal-toolbar,
+	.modal-footer {
+		padding-block: 8px;
+	}
+
+	.sync-stale {
+		max-height: 88px;
+	}
+}

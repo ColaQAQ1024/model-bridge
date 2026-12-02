@@ -1,0 +1,488 @@
+{
+	"name": "model-bridge",
+	"publisher": "ColaQAQ1024",
+	"displayName": "Model Bridge — 多协议模型网关",
+	"description": "把 OpenAI / Ollama / Anthropic / Gemini 等兼容接口接入 GitHub Copilot Chat：多种协议、多服务商、可视化配置。",
+	"icon": "assets/logo.png",
+	"keywords": [
+		"ai",
+		"chat",
+		"copilot",
+		"github-copilot",
+		"language-model",
+		"llm",
+		"openai",
+		"ollama",
+		"anthropic",
+		"claude",
+		"gemini",
+		"openai-compatible",
+		"openai-responses",
+		"git-commit",
+		"thinking"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/ColaQAQ1024/model-bridge"
+	},
+	"version": "0.4.2",
+	"engines": {
+		"vscode": "^1.120.0"
+	},
+	"categories": [
+		"AI",
+		"Chat"
+	],
+	"bugs": {
+		"url": "https://github.com/ColaQAQ1024/model-bridge/issues"
+	},
+	"license": "MIT",
+	"enabledApiProposals": [
+		"chatProvider"
+	],
+	"contributes": {
+		"languageModelChatProviders": [
+			{
+				"vendor": "modelbridge",
+				"displayName": "Model Bridge",
+				"managementCommand": "modelbridge.setApikey"
+			}
+		],
+		"commands": [
+			{
+				"command": "modelbridge.setApikey",
+				"category": "Model Bridge",
+				"title": "设置全局 API Key"
+			},
+			{
+				"command": "modelbridge.setProviderApikey",
+				"category": "Model Bridge",
+				"title": "设置服务商 API Key"
+			},
+			{
+				"command": "modelbridge.openConfig",
+				"category": "Model Bridge",
+				"title": "打开 Model Bridge 控制台"
+			},
+			{
+				"command": "modelbridge.generateGitCommitMessage",
+				"title": "使用 Model Bridge 生成提交信息",
+				"category": "Model Bridge",
+				"icon": "$(wand)"
+			},
+			{
+				"command": "modelbridge.abortGitCommitMessage",
+				"title": "停止生成提交信息",
+				"category": "Model Bridge",
+				"icon": "$(debug-stop)"
+			}
+		],
+		"menus": {
+			"scm/title": [
+				{
+					"command": "modelbridge.generateGitCommitMessage",
+					"group": "navigation",
+					"when": "config.git.enabled && scmProvider == git && !modelbridge.isGeneratingCommit"
+				},
+				{
+					"command": "modelbridge.abortGitCommitMessage",
+					"group": "navigation",
+					"when": "config.git.enabled && scmProvider == git && modelbridge.isGeneratingCommit"
+				}
+			],
+			"commandPalette": [
+				{
+					"command": "modelbridge.generateGitCommitMessage",
+					"when": "config.git.enabled && !modelbridge.isGeneratingCommit"
+				},
+				{
+					"command": "modelbridge.abortGitCommitMessage",
+					"when": "config.git.enabled && modelbridge.isGeneratingCommit"
+				}
+			]
+		},
+		"configuration": {
+			"title": "Model Bridge 设置",
+			"properties": {
+				"modelbridge.logLevel": {
+				"type": "string",
+				"default": "off",
+				"enum": [
+					"off",
+					"debug",
+					"info",
+					"warn",
+					"error"
+				],
+				"description": "调试日志级别。日志以 JSON 行格式写入 ~/.copilot/modelbridge/logs/，默认为 off（不记录日志）。"
+			},
+			"modelbridge.baseUrl": {
+					"type": "string",
+					"default": "https://api.openai.com/v1",
+					"description": "OpenAI 兼容推理接口的基础地址。"
+				},
+				"modelbridge.models": {
+					"type": "array",
+					"default": [],
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"description": "模型 ID（例如 glm-4.6）。"
+							},
+							"displayName": {
+								"type": "string",
+								"description": "（可选）显示在 Copilot 界面中的模型名称，未填写则自动生成。"
+							},
+							"configId": {
+								"type": "string",
+								"description": "（可选）该模型的配置 ID，同一模型可用不同配置并存（例如 glm-4.6::thinking、glm-4.6::no-thinking）。"
+							},
+							"owned_by": {
+								"type": "string",
+								"description": "模型服务商（例如 zai、openai）。"
+							},
+							"provider": {
+								"type": "string",
+								"description": "（owned_by 别名）模型服务商（例如 zai、openai）。"
+							},
+							"provide": {
+								"type": "string",
+								"description": "（owned_by 别名）模型服务商（例如 zai、openai）。"
+							},
+							"family": {
+								"type": "string",
+								"description": "模型系列（例如 gpt-4、claude-3、gemini），用于启用模型专属优化，未填写默认为 oai-compatible。"
+							},
+							"baseUrl": {
+								"type": "string",
+								"description": "模型服务商的基础地址，未填写则使用全局 modelbridge.baseUrl。"
+							},
+							"context_length": {
+								"type": "number",
+								"default": 128000,
+								"minimum": 1000,
+								"maximum": 10000000,
+								"description": "模型支持的上下文长度，默认为 128000。"
+							},
+							"vision": {
+								"type": "boolean",
+								"default": false,
+								"description": "模型是否支持视觉（图片输入），默认为否。"
+							},
+							"max_tokens": {
+								"type": "number",
+								"default": 4096,
+								"minimum": 1,
+								"maximum": 10000000,
+								"description": "最大生成 Token 数（范围 [1, context_length)），默认为 4096。"
+							},
+							"max_completion_tokens": {
+								"type": "number",
+								"default": 4096,
+								"minimum": 1,
+								"maximum": 10000000,
+								"description": "最大生成 Token 数（OpenAI 新标准参数）。"
+							},
+							"reasoning_effort": {
+								"type": "string",
+								"default": "medium",
+								"enum": [
+									"max",
+									"xhigh",
+									"high",
+									"medium",
+									"low",
+									"minimal"
+								],
+								"description": "OpenAI 兼容请求的默认推理强度，留空则隐藏 Copilot 选择器。"
+							},
+							"thinking": {
+								"type": "object",
+								"description": "Zai 服务商的思考（Thinking）配置",
+								"properties": {
+									"type": {
+										"type": "string",
+										"enum": [
+											"enabled",
+											"disabled"
+										],
+										"description": "设为 enabled 开启思考，disabled 关闭思考"
+									}
+								}
+							},
+							"enable_thinking": {
+								"type": "boolean",
+								"default": false,
+								"description": "在思考与非思考模式之间切换，非必填。"
+							},
+							"thinking_budget": {
+								"type": "number",
+								"default": 128,
+								"minimum": 128,
+								"maximum": 10000000,
+								"description": "思维链输出的最大 Token 数，非必填。"
+							},
+							"temperature": {
+								"type": "number",
+								"default": 0,
+								"minimum": 0,
+								"maximum": 2,
+								"description": "采样温度（范围 [0, 2]），越低越确定、越高越发散，默认为 0。"
+							},
+							"top_p": {
+								"type": "number",
+								"default": 1,
+								"minimum": 0,
+								"maximum": 1,
+								"description": "Top-P 采样值（范围 (0, 1]），非必填。"
+							},
+							"top_k": {
+								"type": "number",
+								"default": 50,
+								"minimum": 1,
+								"description": "Top-K 采样值（范围 [1, 无穷)），非必填。"
+							},
+							"min_p": {
+								"type": "number",
+								"default": 0,
+								"minimum": 0,
+								"maximum": 1,
+								"description": "最小概率阈值（范围 [0, 1]），非必填。"
+							},
+							"frequency_penalty": {
+								"type": "number",
+								"default": 0,
+								"minimum": -2,
+								"maximum": 2,
+								"description": "频率惩罚（范围 [-2, 2]），非必填。"
+							},
+							"presence_penalty": {
+								"type": "number",
+								"default": 0,
+								"minimum": -2,
+								"maximum": 2,
+								"description": "存在惩罚（范围 [-2, 2]），非必填。"
+							},
+							"repetition_penalty": {
+								"type": "number",
+								"default": 0,
+								"minimum": 0,
+								"maximum": 2,
+								"description": "重复惩罚（范围 (0, 2]），非必填。"
+							},
+							"reasoning": {
+								"type": "object",
+								"default": {
+									"effort": "medium"
+								},
+								"properties": {
+									"effort": {
+										"type": "string",
+										"default": "medium",
+										"enum": [
+											"max",
+											"xhigh",
+											"high",
+											"medium",
+											"low",
+											"minimal",
+											"auto"
+										],
+										"description": "OpenRouter/xAI 的推理强度（high、medium、low、minimal、auto）。"
+									},
+									"exclude": {
+										"type": "boolean",
+										"default": false,
+										"description": "是否从最终回复中排除推理 Token。"
+									},
+									"max_tokens": {
+										"type": "number",
+										"default": 2000,
+										"minimum": 1,
+										"description": "推理专用的 Token 上限（Anthropic 风格，可替代 effort）。"
+									},
+									"enabled": {
+										"type": "boolean",
+										"default": true,
+										"description": "是否启用推理（未填写时根据 effort 或 max_tokens 推断）。"
+									}
+								},
+								"description": "兼容 OpenRouter 的服务商的推理（Reasoning）配置。"
+							},
+							"extra": {
+								"type": "object",
+								"description": "附加的请求体参数。"
+							},
+							"headers": {
+								"type": "object",
+								"additionalProperties": {
+									"type": "string"
+								},
+								"description": "每次请求时附带的自定义 HTTP 头，会与默认头（Authorization、Content-Type、User-Agent）合并。"
+							},
+							"include_reasoning_in_request": {
+								"type": "boolean",
+								"default": false,
+								"description": "发往 API 的助手消息中是否携带 reasoning_content，支持 deepseek-v3.2 等模型。"
+							},
+							"apiMode": {
+								"type": "string",
+								"enum": [
+									"openai",
+									"openai-responses",
+									"ollama",
+									"anthropic",
+									"gemini"
+								],
+								"default": "openai",
+								"description": "接口模式：openai（默认，/chat/completions）、openai-responses（/responses）、ollama（/api/chat）、anthropic（/v1/messages）、gemini（*/v1beta/models/{model}:streamGenerateContent?alt=sse）。"
+							},
+							"useForCommitGeneration": {
+								"type": "boolean",
+								"default": false,
+								"description": "是否用于生成 Git 提交信息，不支持 gemini 接口模式。"
+							},
+							"delay": {
+								"type": "number",
+								"default": 0,
+								"minimum": 0,
+								"description": "该模型连续请求之间的延迟（毫秒），未填写则使用全局 modelbridge.delay。"
+							},
+							"cache_control": {
+								"type": "boolean",
+								"default": true,
+								"description": "是否启用 Anthropic 提示词缓存断点（仅 apiMode=anthropic）。开启后会在系统提示词和最后一个工具定义上附加 cache_control，上游不支持该字段时请关闭。"
+							}
+						},
+						"required": [
+							"id"
+						],
+						"anyOf": [
+							{
+								"required": [
+									"owned_by"
+								]
+							},
+							{
+								"required": [
+									"provider"
+								]
+							},
+							{
+								"required": [
+									"provide"
+								]
+							}
+						]
+					},
+					"description": "首选模型列表，填写后将直接使用这些模型，不再从接口拉取。"
+				},
+				"modelbridge.retry": {
+					"type": "object",
+					"default": {
+						"enabled": true,
+						"max_attempts": 3,
+						"interval_ms": 1000,
+						"status_codes": []
+					},
+					"properties": {
+						"enabled": {
+							"type": "boolean",
+							"default": true,
+							"description": "接口报错时是否启用重试，默认为开启。"
+						},
+						"max_attempts": {
+							"type": "number",
+							"default": 3,
+							"minimum": 1,
+							"description": "最大重试次数，默认为 3。"
+						},
+						"interval_ms": {
+							"type": "number",
+							"default": 1000,
+							"minimum": 1,
+							"description": "每次重试之间的间隔（毫秒），默认为 1000（1 秒）。"
+						},
+						"status_codes": {
+							"type": "array",
+							"items": {
+								"type": "number"
+							},
+							"description": "需要合并重试的额外 HTTP 状态码，默认为 [429, 500, 502, 503, 504]。"
+						}
+					},
+					"description": "接口报错（如 [429, 500, 502, 503, 504]）的重试配置。"
+				},
+				"modelbridge.delay": {
+					"type": "number",
+					"default": 0,
+					"minimum": 0,
+					"description": "连续请求之间的固定延迟（毫秒），默认为 0（不延迟）。"
+				},
+				"modelbridge.commitLanguage": {
+					"type": "string",
+					"default": "English",
+					"enum": [
+						"English",
+						"French",
+						"Italian",
+						"German",
+						"Spanish",
+						"Russian",
+						"Chinese (Simplified)",
+						"Chinese (Traditional)",
+						"Japanese",
+						"Korean",
+						"Czech",
+						"Portuguese (Brazil)",
+						"Turkish",
+						"Polish"
+					],
+					"description": "生成的 Git 提交信息所用语言，默认为 English。"
+				},
+				"modelbridge.commitMessagePrompt": {
+					"type": "string",
+					"default": "",
+					"description": "生成提交信息的自定义系统提示词，未填写则使用默认提示词。"
+				},
+				"modelbridge.readFileLines": {
+					"type": "number",
+					"default": 0,
+					"minimum": 0,
+					"maximum": 10000,
+					"description": "read_file 工具每次读取的行数，行数越大 Token 消耗越多，默认为 0（由模型决定）。"
+				}
+			}
+		}
+	},
+	"main": "./out/extension.js",
+	"scripts": {
+		"vscode:prepublish": "npm run compile",
+		"download-api": "dts dev && mv vscode.proposed.*.ts src",
+		"compile": "tsc -p ./",
+		"lint": "eslint",
+		"format": "prettier --write .",
+		"watch": "tsc -watch -p ./",
+		"test": "npm run compile && vscode-test",
+		"build": "npx @vscode/vsce package -o extension.vsix"
+	},
+	"dependencies": {
+		"@microsoft/tiktokenizer": "^1.0.10"
+	},
+	"devDependencies": {
+		"@eslint/js": "^9.13.0",
+		"@stylistic/eslint-plugin": "^2.9.0",
+		"@types/node": "^22",
+		"@types/mocha": "^10.0.6",
+		"@vscode/dts": "^0.4.1",
+		"@types/vscode": "^1.104.0",
+		"@vscode/test-cli": "^0.0.11",
+		"@vscode/test-electron": "^2.5.2",
+		"eslint": "^9.13.0",
+		"prettier": "^3.1.0",
+		"typescript": "^5.9.2",
+		"typescript-eslint": "^8.39.0"
+	}
+}
