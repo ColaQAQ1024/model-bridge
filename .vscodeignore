@@ -17,6 +17,10 @@ AGENTS.md
 CLAUDE.md
 .doc/**
 test-log.txt
+CONTRIBUTING.md
+# Compiled tests are not needed at runtime; keep the shipped bundle lean.
+out/test/**
+out/**/*.test.js
 
 # ── Runtime dependencies (whitelist) ────────────────────────────────────────
 # The extension only needs @microsoft/tiktokenizer (and its native binding) at
