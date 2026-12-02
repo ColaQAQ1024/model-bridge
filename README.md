@@ -50,7 +50,7 @@ Model Bridge registers itself as a model provider for GitHub Copilot Chat. Point
 
 ## Quick start
 
-1. Install **Model Bridge** from the VS Code Marketplace (or `code --install-extension extension.vsix`).
+1. Install **Model Bridge**: download the [latest VSIX](https://github.com/ColaQAQ1024/model-bridge/releases/latest) and run `code --install-extension model-bridge-0.4.2.vsix`, or build from source with `npm ci && npm run build`.
 2. Run **Model Bridge: 打开 Model Bridge 控制台** from the Command Palette.
 3. In **服务商**, add a provider: Base URL + API key, then **保存并同步**.
 4. Pick the models you want and apply.

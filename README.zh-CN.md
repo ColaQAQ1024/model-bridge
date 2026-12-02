@@ -50,7 +50,7 @@ Model Bridge 以模型提供商的身份注册到 GitHub Copilot Chat。把它�
 
 ## 快速开始
 
-1. 从 VS Code 扩展市场安装 **Model Bridge**（或 `code --install-extension extension.vsix`）。
+1. 安装 **Model Bridge**：下载 [最新 VSIX](https://github.com/ColaQAQ1024/model-bridge/releases/latest)，运行 `code --install-extension model-bridge-0.4.2.vsix`；或从源码构建 `npm ci && npm run build`。
 2. 命令面板运行 **Model Bridge: 打开 Model Bridge 控制台**。
 3. 在 **服务商** 页添加服务商：填 Base URL 与 API Key，点 **保存并同步**。
 4. 勾选需要的模型并应用。
