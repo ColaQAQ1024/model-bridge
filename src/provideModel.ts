@@ -19,6 +19,40 @@ const DEFAULT_MAX_TOKENS = 4096;
 const EXTENSION_LABEL = "Model Bridge";
 
 /**
+ * A model needs room for at least this many input tokens. Anything less makes the prompt
+ * (system message + tool definitions) exceed the window before the user types anything.
+ */
+const MIN_INPUT_TOKENS = 1024;
+
+/**
+ * Never give the output budget more than this share of the context window, so the prompt
+ * always keeps a usable slice.
+ */
+const MAX_OUTPUT_RATIO = 0.75;
+
+/**
+ * Split a configured context window into input and output budgets.
+ *
+ * Providers often advertise a context window that is really a shared ceiling, and some
+ * publish the same number for `context_length` and `max_completion_tokens`. Copying the
+ * output budget straight into `maxOutputTokens` then leaves almost nothing for input,
+ * which surfaces as "static system messages and tool definitions exceed this model's
+ * context budget". Trim the output budget so input always keeps a usable slice.
+ *
+ * Configurations that already leave room (the common case) are returned unchanged.
+ */
+export function resolveTokenBudget(
+	contextLength: number,
+	requestedOutput: number
+): { maxInput: number; maxOutput: number } {
+	const context = Math.max(1, Math.floor(contextLength));
+	const output = Math.max(1, Math.floor(requestedOutput));
+	const inputFloor = Math.min(MIN_INPUT_TOKENS, Math.floor(context / 2));
+	const maxOutput = Math.max(1, Math.min(output, Math.floor(context * MAX_OUTPUT_RATIO), context - inputFloor));
+	return { maxInput: Math.max(1, context - maxOutput), maxOutput };
+}
+
+/**
  * Build the model picker hover text: source plus the capabilities the user configured.
  */
 function buildModelTooltip(info: {
@@ -61,8 +95,8 @@ export async function prepareLanguageModelChatInformation(
 		// Return user-provided models directly
 		infos = enrichedModels.map((m) => {
 			const contextLen = m?.context_length ?? DEFAULT_CONTEXT_LENGTH;
-			const maxOutput = m?.max_completion_tokens ?? m?.max_tokens ?? DEFAULT_MAX_TOKENS;
-			const maxInput = Math.max(1, contextLen - maxOutput);
+			const requestedOutput = m?.max_completion_tokens ?? m?.max_tokens ?? DEFAULT_MAX_TOKENS;
+			const { maxInput, maxOutput } = resolveTokenBudget(contextLen, requestedOutput);
 
 			// Use configId when present so each model configuration stays distinct.
 			const modelId = m.configId ? `${m.id}::${m.configId}` : m.id;
@@ -136,8 +170,7 @@ export async function prepareLanguageModelChatInformation(
 
 			for (const p of toolProviders) {
 				const contextLen = p?.context_length ?? DEFAULT_CONTEXT_LENGTH;
-				const maxOutput = DEFAULT_MAX_TOKENS;
-				const maxInput = Math.max(1, contextLen - maxOutput);
+				const { maxInput, maxOutput } = resolveTokenBudget(contextLen, DEFAULT_MAX_TOKENS);
 				const detail = p.provider ? `${p.provider} (${EXTENSION_LABEL})` : EXTENSION_LABEL;
 				entries.push({
 					id: `${m.id}:${p.provider}`,
@@ -160,8 +193,7 @@ export async function prepareLanguageModelChatInformation(
 			if (entries.length === 0) {
 				const base = providers.length > 0 ? providers[0] : null;
 				const contextLen = base?.context_length ?? DEFAULT_CONTEXT_LENGTH;
-				const maxOutput = DEFAULT_MAX_TOKENS;
-				const maxInput = Math.max(1, contextLen - maxOutput);
+				const { maxInput, maxOutput } = resolveTokenBudget(contextLen, DEFAULT_MAX_TOKENS);
 				entries.push({
 					id: `${m.id}`,
 					name: `${m.id}`,

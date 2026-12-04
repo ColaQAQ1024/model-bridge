@@ -25,7 +25,7 @@
 		"type": "git",
 		"url": "https://github.com/ColaQAQ1024/model-bridge"
 	},
-	"version": "0.4.2",
+	"version": "0.4.3",
 	"engines": {
 		"vscode": "^1.120.0"
 	},
@@ -105,18 +105,18 @@
 			"title": "Model Bridge 设置",
 			"properties": {
 				"modelbridge.logLevel": {
-				"type": "string",
-				"default": "off",
-				"enum": [
-					"off",
-					"debug",
-					"info",
-					"warn",
-					"error"
-				],
-				"description": "调试日志级别。日志以 JSON 行格式写入 ~/.copilot/modelbridge/logs/，默认为 off（不记录日志）。"
-			},
-			"modelbridge.baseUrl": {
+					"type": "string",
+					"default": "off",
+					"enum": [
+						"off",
+						"debug",
+						"info",
+						"warn",
+						"error"
+					],
+					"description": "调试日志级别。日志以 JSON 行格式写入 ~/.copilot/modelbridge/logs/，默认为 off（不记录日志）。"
+				},
+				"modelbridge.baseUrl": {
 					"type": "string",
 					"default": "https://api.openai.com/v1",
 					"description": "OpenAI 兼容推理接口的基础地址。"

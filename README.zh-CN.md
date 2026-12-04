@@ -50,7 +50,7 @@ Model Bridge 以模型提供商的身份注册到 GitHub Copilot Chat。把它�
 
 ## 快速开始
 
-1. 安装 **Model Bridge**：下载 [最新 VSIX](https://github.com/ColaQAQ1024/model-bridge/releases/latest)，运行 `code --install-extension model-bridge-0.4.2.vsix`；或从源码构建 `npm ci && npm run build`。
+1. 安装 **Model Bridge**：下载 [最新 VSIX](https://github.com/ColaQAQ1024/model-bridge/releases/latest)，运行 `code --install-extension model-bridge-0.4.3.vsix`；或从源码构建 `npm ci && npm run build`。
 2. 命令面板运行 **Model Bridge: 打开 Model Bridge 控制台**。
 3. 在 **服务商** 页添加服务商：填 Base URL 与 API Key，点 **保存并同步**。
 4. 勾选需要的模型并应用。
@@ -444,7 +444,7 @@ VS Code Copilot 针对特定模型优化了系统提示词。[详细介绍](http
 - `baseUrl`：模型专属 Base URL。未提供时使用全局 `modelbridge.baseUrl`
 - `context_length`：模型支持的上下文长度。默认为 128000
 - `max_tokens`：最大生成 token 数（范围：[1, context_length]）。默认为 4096
-- `max_completion_tokens`：最大生成 token 数（OpenAI 新标准参数）
+- `max_completion_tokens`：最大生成 token 数（OpenAI 新标准参数）。若它会占用 `context_length` 的 25% 以上（使提示词空间不足），会被自动下调。
 - `vision`：模型是否支持视觉能力。默认为 false
 - `temperature`：采样温度（范围：[0, 2]）。控制模型输出的随机性：
   - **较低值（0.0-0.3）**：更集中、一致、确定。适合精确的代码生成、调试和需要准确性的任务。
@@ -471,8 +471,58 @@ VS Code Copilot 针对特定模型优化了系统提示词。[详细介绍](http
 - `extra`：额外请求体参数。
 - `include_reasoning_in_request`：是否在发送给 API 的 assistant 消息中包含 reasoning_content。支持 deepseek-v3.2 及类似模型。
 - `apiMode`：API 模式：'openai'（默认）对应 API（/chat/completions），'openai-responses' 对应 API（/responses），'ollama' 对应 API（/api/chat），'anthropic' 对应 API（/v1/messages），'gemini' 对应 API（/v1beta/models/{model}:streamGenerateContent?alt=sse）。
+  - `'openai-responses'` 受 VS Code 的工具数量上限影响，见 [工具数量上限](#工具数量上限128-个工具)。
 - `delay`：连续请求之间的模型专属延迟（毫秒）。未指定时回退到全局 `modelbridge.delay` 配置。
 - `useForCommitGeneration`：是否用于 Git 提交信息生成。不支持 gemini apiMode。
+
+## 工具数量上限（128 个工具）
+
+VS Code 的 agent host 对 BYOK 的 `/responses` 代理路径写死了**每个请求最多 128 个工具**：
+
+```js
+var Gre = 128;
+function ANe(request, limit = Gre) { /* 超过 limit 的工具会被裁掉 */ }
+```
+
+当会话提供的工具超过该数量时，VS Code 会静默丢弃多余的工具，并提示：
+
+> The model only supports 128 tools, 27 tools were not provided to the model. `Configure Tools`
+
+这个上限在 VS Code 内部，所以 `modelbridge.models` 和 `capabilities.toolCalling` 都改不了它
+——扩展宿主会在 agent host 读取之前把 `toolCalling` 强制转成布尔值，而裁剪是无条件执行的。
+该上限限制的是**工具个数**而不是 token，因此与 `context_length` 无关。
+
+**解决办法：** 把工具总数控制在 128 以内，用
+`chat.agentHost.copilot.modelCapabilityOverrides` 排除用不到的 MCP server：
+
+```jsonc
+"chat.agentHost.copilot.modelCapabilityOverrides": {
+    "*": {
+        "excludedTools": ["GitKraken/*", "luban/*", "blender/*"]
+    }
+}
+```
+
+模式按 MCP server 名匹配，且不区分大小写：
+
+| 模式 | 匹配范围 |
+| --- | --- |
+| `server/*` | 该 MCP server 的全部工具 |
+| `server/toolName` | 某个带命名空间的 MCP 工具 |
+| `builtin:*` / `builtin:<name>` | VS Code 自身的运行时工具 |
+| `custom:*` / `custom:<name>` | VS Code 注册给 SDK 的全部工具 |
+| `*` | 以上三类来源全部 |
+
+上面的键（`"*"`）是模型 id，写成 `"deepseek-flash"` 就只对单个模型生效。
+`availableTools` 用法相同但属于白名单，`excludedTools` 优先级更高。
+这两项都在会话启动或恢复时应用，因此改完需要重新加载窗口。
+
+改完到 agent host 日志确认——工具数量装得下之后该警告就不再出现：
+
+```
+%APPDATA%\Code\logs\<timestamp>\agenthost.log
+[ByokLmProxyService] ... sending 128 of 155 tools ... dropped 27 tool(s)
+```
 
 ## 致谢
 

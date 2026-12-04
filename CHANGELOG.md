@@ -13,6 +13,11 @@
 - Fix: Hand-written models fill in missing catalog metadata without overriding values set in `modelbridge.models`.
 - Fix: Model ids written with dots (for example `claude-haiku-5.5`) now match catalog entries written with hyphens.
 
+## 0.4.3 (2026-12-04)
+
+- Fix: Models whose `max_completion_tokens` (or `max_tokens`) consumed the whole `context_length`—including configs that set both to the same value—were registered with a single input token, so every request failed with "static system messages and tool definitions exceed this model's context budget". The output budget is now trimmed to at most 75% of the context window so the prompt always keeps a usable slice. Configurations that already left room are unaffected.
+- Docs: Document the VS Code 128-tool ceiling for the `/responses` wire API and how to exclude unused MCP servers with `chat.agentHost.copilot.modelCapabilityOverrides`.
+
 ## 0.4.2 (2026-05-19)
 
 - Feat(anthropic): Enable prompt caching. The system prompt and the last tool definition are now marked with `cache_control: { type: "ephemeral" }`, and in-message `cache_control` markers emitted by Copilot (`LanguageModelDataPart` with mimeType `"cache_control"`) are forwarded to Anthropic instead of being silently dropped. Add a per-model `cache_control` boolean (default `true`) to disable it for providers that reject the field.

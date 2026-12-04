@@ -12,7 +12,7 @@ import {
 import { OllamaApi } from "../ollama/ollamaApi";
 import { OpenaiApi } from "../openai/openaiApi";
 import { OpenaiResponsesApi } from "../openai/openaiResponsesApi";
-import { prepareLanguageModelChatInformation } from "../provideModel";
+import { prepareLanguageModelChatInformation, resolveTokenBudget } from "../provideModel";
 import { resetModelMetadataCache } from "../modelMetadata";
 import type { HFModelItem } from "../types";
 
@@ -103,6 +103,62 @@ suite("modelConfiguration", () => {
 			assert.strictEqual(info.isUserSelectable, true);
 			assert.strictEqual(info.isBYOK, true);
 			assert.deepStrictEqual(info.configurationSchema, createReasoningEffortConfigurationSchema("medium"));
+		} finally {
+			cts.dispose();
+			await config.update("modelbridge.models", previousModels, vscode.ConfigurationTarget.Global);
+		}
+	});
+
+	test("keeps a usable input budget when the output limit fills the context window", () => {
+		// A model that advertises the same number for context and output used to leave
+		// maxInputTokens at 1, which made every prompt exceed the context budget.
+		const collision = resolveTokenBudget(4_194_304, 4_194_304);
+		assert.ok(collision.maxInput > 1_000_000, `expected a large input budget, got ${collision.maxInput}`);
+		assert.strictEqual(collision.maxInput + collision.maxOutput, 4_194_304);
+	});
+
+	test("preserves a context and output split that already leaves room", () => {
+		assert.deepStrictEqual(resolveTokenBudget(1_000_000, 384_000), {
+			maxInput: 616_000,
+			maxOutput: 384_000,
+		});
+		assert.deepStrictEqual(resolveTokenBudget(1_048_576, 65_536), {
+			maxInput: 983_040,
+			maxOutput: 65_536,
+		});
+	});
+
+	test("guards against unusable context and output values", () => {
+		const tiny = resolveTokenBudget(512, 4096);
+		assert.ok(tiny.maxInput >= 1, "input budget must stay positive");
+		assert.ok(tiny.maxOutput >= 1, "output budget must stay positive");
+		assert.strictEqual(tiny.maxInput + tiny.maxOutput, 512);
+
+		const zero = resolveTokenBudget(0, 0);
+		assert.strictEqual(zero.maxInput, 1);
+		assert.strictEqual(zero.maxOutput, 1);
+	});
+
+	test("applies the guarded budget to registered models", async () => {
+		const config = vscode.workspace.getConfiguration();
+		const previousModels = config.get<unknown>("modelbridge.models", []);
+		const cts = new vscode.CancellationTokenSource();
+		const model: HFModelItem = {
+			...deepSeekModel,
+			id: "output-eats-context",
+			context_length: 200_000,
+			max_completion_tokens: 200_000,
+		};
+
+		try {
+			await config.update("modelbridge.models", [model], vscode.ConfigurationTarget.Global);
+
+			const infos = await prepareLanguageModelChatInformation({ silent: true }, cts.token, {} as vscode.SecretStorage);
+			const info = infos.find((item) => item.id === "output-eats-context");
+
+			assert.ok(info, "output-eats-context should be registered");
+			assert.ok(info.maxInputTokens > 1, `expected a usable input budget, got ${info.maxInputTokens}`);
+			assert.strictEqual(info.maxInputTokens + info.maxOutputTokens, 200_000);
 		} finally {
 			cts.dispose();
 			await config.update("modelbridge.models", previousModels, vscode.ConfigurationTarget.Global);

@@ -28,7 +28,7 @@ jobs:
       - run: npm run compile
 
       - name: Package VSIX
-        run: npx @vscode/vsce package -o extension.vsix
+        run: npx --yes @vscode/vsce@4.0.0 package -o extension.vsix
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -52,4 +52,4 @@ jobs:
           path: .
 
       - name: Publish to VS Code Marketplace
-        run: npx @vscode/vsce publish --allow-proposed-apis chatProvider --pat ${{ secrets.MARKETPLACE_TOKEN }} --packagePath ./extension.vsix
+        run: npx --yes @vscode/vsce@4.0.0 publish --allow-proposed-apis chatProvider --pat ${{ secrets.MARKETPLACE_TOKEN }} --packagePath ./extension.vsix

@@ -50,7 +50,7 @@ Model Bridge registers itself as a model provider for GitHub Copilot Chat. Point
 
 ## Quick start
 
-1. Install **Model Bridge**: download the [latest VSIX](https://github.com/ColaQAQ1024/model-bridge/releases/latest) and run `code --install-extension model-bridge-0.4.2.vsix`, or build from source with `npm ci && npm run build`.
+1. Install **Model Bridge**: download the [latest VSIX](https://github.com/ColaQAQ1024/model-bridge/releases/latest) and run `code --install-extension model-bridge-0.4.3.vsix`, or build from source with `npm ci && npm run build`.
 2. Run **Model Bridge: 打开 Model Bridge 控制台** from the Command Palette.
 3. In **服务商**, add a provider: Base URL + API key, then **保存并同步**.
 4. Pick the models you want and apply.
@@ -203,6 +203,7 @@ Mixed configuration with multiple API modes:
 - The `apiMode` parameter defaults to `"openai"` if not specified.
 - When using `ollama` mode, you can omit the API key (`ollama` by default) or set it to any string.
 - Each API mode uses different message conversion logic internally to match provider-specific formats (tools, images, thinking).
+- `"openai-responses"` (and the responses wire API in general) is subject to a VS Code tool-count cap — see [Tool count limit](#tool-count-limit-128-tools).
 
 </details>
 
@@ -444,7 +445,7 @@ All parameters support individual configuration for different models, providing 
 - `baseUrl`: Model-specific base URL. If not provided, the global `modelbridge.baseUrl` will be used
 - `context_length`: The context length supported by the model. Default value is 128000
 - `max_tokens`: Maximum number of tokens to generate (range: [1, context_length]). Default value is 4096
-- `max_completion_tokens`: Maximum number of tokens to generate (OpenAI new standard parameter)
+- `max_completion_tokens`: Maximum number of tokens to generate (OpenAI new standard parameter). If it would leave less than 25% of `context_length` for the prompt, it is capped automatically.
 - `vision`: Whether the model supports vision capabilities. Defaults to false
 - `temperature`: Sampling temperature (range: [0, 2]). Controls the randomness of the model's output:
   - **Lower values (0.0-0.3)**: More focused, consistent, and deterministic. Ideal for precise code generation, debugging, and tasks requiring accuracy.
@@ -473,6 +474,57 @@ All parameters support individual configuration for different models, providing 
 - `apiMode`: API mode: 'openai' (Default) for API (/chat/completions), 'openai-responses' for API (/responses), 'ollama' for API (/api/chat), 'anthropic' for API (/v1/messages), 'gemini' for API (/v1beta/models/{model}:streamGenerateContent?alt=sse).
 - `delay`: Model-specific delay in milliseconds between consecutive requests. If not specified, falls back to global `modelbridge.delay` configuration.
 - `useForCommitGeneration`: Whether to be used for Git commit message generation. Not supports gemini apiMode.
+
+## Tool count limit (128 tools)
+
+VS Code's agent host hard-codes a ceiling of **128 tools per request** for the BYOK
+`/responses` proxy path:
+
+```js
+var Gre = 128;
+function ANe(request, limit = Gre) { /* trims request.tools beyond `limit` */ }
+```
+
+When a session exposes more tools than that, VS Code silently drops the extras and shows:
+
+> The model only supports 128 tools, 27 tools were not provided to the model. `Configure Tools`
+
+The cap lives in VS Code, so neither `modelbridge.models` nor `capabilities.toolCalling`
+can raise it — the extension host coerces `toolCalling` to a boolean before the agent host
+reads it, and the trim is unconditional. The ceiling is on **tool count**, not tokens, so
+it is unrelated to `context_length`.
+
+**Fix:** keep the tool inventory at or under 128. Exclude the MCP servers you do not use
+with `chat.agentHost.copilot.modelCapabilityOverrides`:
+
+```jsonc
+"chat.agentHost.copilot.modelCapabilityOverrides": {
+    "*": {
+        "excludedTools": ["GitKraken/*", "luban/*", "blender/*"]
+    }
+}
+```
+
+Patterns are matched case-insensitively against a tool's server name:
+
+| Pattern | Matches |
+| --- | --- |
+| `server/*` | every tool from that MCP server |
+| `server/toolName` | one namespaced MCP tool |
+| `builtin:*` / `builtin:<name>` | VS Code's own runtime tools |
+| `custom:*` / `custom:<name>` | every tool VS Code registers with the SDK |
+| `*` | all three sources |
+
+The key (`"*"` above) is the model id, so `"deepseek-flash"` restricts a single model.
+`availableTools` works the same way but allowlists instead; `excludedTools` wins over it.
+Both are applied when a session launches or resumes, so reload the window afterwards.
+
+Confirm the result in the agent host log — the warning disappears once the count fits:
+
+```
+%APPDATA%\Code\logs\<timestamp>\agenthost.log
+[ByokLmProxyService] ... sending 128 of 155 tools ... dropped 27 tool(s)
+```
 
 ## Thanks to
 
