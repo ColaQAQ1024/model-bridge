@@ -51,5 +51,14 @@ jobs:
           name: vsix
           path: .
 
+      - name: Check for a Marketplace token
+        env:
+          PAT: ${{ secrets.MARKETPLACE_TOKEN }}
+        run: |
+          if [ -z "$PAT" ]; then
+            echo "::error::MARKETPLACE_TOKEN is not configured. Create an Azure DevOps PAT with the 'Marketplace (Manage)' scope for the ColaQAQ1024 publisher and add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
       - name: Publish to VS Code Marketplace
         run: npx --yes @vscode/vsce@4.0.0 publish --allow-proposed-apis chatProvider --pat ${{ secrets.MARKETPLACE_TOKEN }} --packagePath ./extension.vsix
