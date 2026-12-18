@@ -16,6 +16,7 @@ const RECOUNT_INTERVAL_MS = 400;
 export class TokenRateTracker {
 	private _text = "";
 	private _tokens = 0;
+	private _pendingText = "";
 	private _firstOutputAt: number | undefined;
 	private _lastCountAt = 0;
 	private _countedLength = 0;
@@ -34,6 +35,7 @@ export class TokenRateTracker {
 			this._timer = setInterval(() => this.render(), REFRESH_INTERVAL_MS);
 		}
 		this._text += text;
+		this._pendingText += text;
 		this.scheduleCount();
 	}
 
@@ -52,7 +54,7 @@ export class TokenRateTracker {
 		if (this._firstOutputAt === undefined) {
 			return;
 		}
-		// Recount the full text so the final figure is not an estimate from mid-stream.
+		// Recount the full text once so the final figure is exact.
 		if (this._countedLength < this._text.length) {
 			this._tokens = await textTokenLength(this._text);
 			this._countedLength = this._text.length;
@@ -65,12 +67,15 @@ export class TokenRateTracker {
 		if (this._pendingCount || now - this._lastCountAt < RECOUNT_INTERVAL_MS) {
 			return;
 		}
-		const snapshot = this._text;
+		// Count only the text received since the last pass so a long response is not
+		// re-tokenized in full every interval.
+		const delta = this._pendingText;
+		this._pendingText = "";
 		this._lastCountAt = now;
-		this._pendingCount = textTokenLength(snapshot)
+		this._pendingCount = textTokenLength(delta)
 			.then((count) => {
-				this._tokens = count;
-				this._countedLength = snapshot.length;
+				this._tokens += count;
+				this._countedLength = this._text.length - this._pendingText.length;
 			})
 			.catch(() => undefined)
 			.finally(() => {

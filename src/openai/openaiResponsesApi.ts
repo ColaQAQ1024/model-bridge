@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as vscode from "vscode";
 import {
 	CancellationToken,
@@ -84,6 +85,12 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 		modelConfig: { includeReasoningInRequest: boolean }
 	): ResponsesInputItem[] {
 		const out: ResponsesInputItem[] = [];
+		const systemParts: string[] = [];
+		const stableId = (prefix: string, seed: string, index: number): string => {
+			const hash = createHash("sha256").update(seed).digest("hex").slice(0, 12);
+			return `${prefix}_${hash}_${index}`;
+		};
+		let itemIndex = 0;
 
 		for (const m of messages) {
 			const role = mapRole(m);
@@ -99,7 +106,7 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 				} else if (part instanceof vscode.LanguageModelDataPart && isImageMimeType(part.mimeType)) {
 					imageParts.push(part);
 				} else if (part instanceof vscode.LanguageModelToolCallPart) {
-					const id = part.callId || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+					const id = part.callId || `call_${createHash("sha256").update(`${part.name}:${JSON.stringify(part.input ?? {})}:${itemIndex}`).digest("hex").slice(0, 12)}`;
 					let args = "{}";
 					try {
 						args = JSON.stringify(part.input ?? {});
@@ -127,7 +134,7 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 						role: "assistant",
 						content: [{ type: "output_text", text: joinedText }],
 						type: "message",
-						id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+						id: stableId("msg", `assistant:${joinedText}`, itemIndex++),
 						status: "completed",
 					});
 				}
@@ -136,7 +143,7 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 					out.push({
 						summary: [{ type: "summary_text", text: joinedThinking }],
 						type: "reasoning",
-						id: `tk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+						id: stableId("tk", `reasoning:${joinedThinking}`, itemIndex++),
 						status: "completed",
 					});
 				}
@@ -162,7 +169,7 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 					type: "function_call_output",
 					call_id: tr.callId,
 					output: tr.content || "",
-					id: `fco_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+					id: stableId("fco", `output:${tr.callId}:${tr.content || ""}`, itemIndex++),
 					status: "completed",
 				});
 			}
@@ -189,9 +196,14 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 
 			// system message (used to build `instructions` in request body)
 			if (role === "system" && joinedText) {
-				this._systemContent = joinedText;
+				systemParts.push(joinedText);
 			}
 		}
+
+		if (systemParts.length > 0) {
+			this._systemContent = systemParts.join("\n\n");
+		}
+
 
 		// the last user message may be incomplete
 		if (out.length > 0) {
@@ -429,6 +441,14 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 
 		this.captureResponseIdFromEvent(event);
 
+		// Terminal events land at the end of processEvent: handle the terminal states the same way as a completed response.
+		if (eventType === "response.incomplete" || eventType === "response.failed") {
+			await this.flushToolCallBuffers(progress, false);
+			this.reportEndThinking(progress);
+			this.captureUsageFromEvent(event);
+			return;
+		}
+
 		switch (eventType) {
 			case "error": {
 				const errorText = JSON.stringify(event);
@@ -532,8 +552,8 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 
 				if (eventType === "response.function_call_arguments.delta") {
 					if (chunk) buf.args += chunk;
-				} else {
-					// "done" events typically provide the full argument string.
+				} else if (chunk) {
+					// "done" events usually carry the full argument string; an empty one must not erase streamed deltas.
 					buf.args = chunk;
 				}
 				this._toolCallBuffers.set(idx, buf);
@@ -609,22 +629,35 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 				await this.flushToolCallBuffers(progress, false);
 				this.reportEndThinking(progress);
 				// Capture usage from the completed event
-				const usage = event.usage ?? (event.response as Record<string, unknown>)?.usage;
-				if (usage && typeof usage === "object") {
-					const u = usage as Record<string, unknown>;
-					this._usage = {
-						prompt_tokens: Number(u.input_tokens ?? 0),
-						completion_tokens: Number(u.output_tokens ?? 0),
-						total_tokens: Number(u.total_tokens ?? 0),
-						prompt_tokens_details: u.input_tokens_details
-							? { cached_tokens: Number((u.input_tokens_details as Record<string, unknown>).cached_tokens ?? 0) }
-							: undefined,
-					};
-					logger.debug("usage.capture", { modelId: this._modelId, usage: this._usage });
-				}
+				this.captureUsageFromEvent(event);
 				return;
 			}
 		}
+	}
+
+	private captureUsageFromEvent(event: Record<string, unknown>): void {
+		const response = event.response && typeof event.response === "object" ? (event.response as Record<string, unknown>) : null;
+		const usage = event.usage ?? response?.usage;
+		if (!usage || typeof usage !== "object") {
+			return;
+		}
+		const u = usage as Record<string, unknown>;
+		const finite = (value: unknown): number | undefined => (Number.isFinite(value) ? (value as number) : undefined);
+		const promptTokens = finite(u.input_tokens) ?? 0;
+		const completionTokens = finite(u.output_tokens) ?? 0;
+		const totalTokens = finite(u.total_tokens) ?? promptTokens + completionTokens;
+		const inputDetails = u.input_tokens_details ?? u.prompt_tokens_details;
+		const cachedTokens =
+			inputDetails && typeof inputDetails === "object"
+				? finite((inputDetails as Record<string, unknown>).cached_tokens)
+				: finite(u.cache_read_input_tokens);
+		this._usage = {
+			prompt_tokens: promptTokens,
+			completion_tokens: completionTokens,
+			total_tokens: totalTokens,
+			prompt_tokens_details: cachedTokens !== undefined ? { cached_tokens: cachedTokens } : undefined,
+		};
+		logger.debug("usage.capture", { modelId: this._modelId, usage: this._usage });
 	}
 
 	private captureResponseIdFromEvent(event: Record<string, unknown>): void {
@@ -677,7 +710,8 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 		systemPrompt: string,
 		messages: { role: string; content: string }[],
 		baseUrl: string,
-		apiKey: string
+		apiKey: string,
+		signal?: AbortSignal
 	): AsyncGenerator<{ type: "text"; text: string }> {
 		// Convert to Responses API format
 		const input: ResponsesInputItem[] = [];
@@ -688,7 +722,7 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 				role: "system",
 				content: [{ type: "input_text", text: systemPrompt }],
 				type: "message",
-				id: `msg_sys_${Date.now()}`,
+				id: `msg_sys_${createHash("sha256").update(systemPrompt).digest("hex").slice(0, 12)}`,
 				status: "completed",
 			});
 		}
@@ -701,7 +735,7 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 				role,
 				content: [{ type: "input_text", text: msg.content }],
 				type: "message",
-				id: `msg_${Date.now()}_${i}`,
+				id: `msg_${createHash("sha256").update(`${role}:${msg.content}:${i}`).digest("hex").slice(0, 12)}`,
 				status: "completed",
 			});
 		}
@@ -724,6 +758,7 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 			method: "POST",
 			headers,
 			body: JSON.stringify(requestBody),
+			signal,
 		});
 
 		if (!response.ok) {
@@ -742,6 +777,9 @@ export class OpenaiResponsesApi extends CommonApi<ResponsesInputItem, Record<str
 
 		try {
 			while (true) {
+				if (signal?.aborted) {
+					break;
+				}
 				const { done, value } = await reader.read();
 				if (done) break;
 

@@ -15,11 +15,16 @@ const LOG_LEVEL_PRIORITY: Record<LogLevel, number> = {
 
 const LOG_RETENTION_DAYS = 7;
 const SENSITIVE_HEADER_KEYS = ["Authorization", "x-api-key", "x-goog-api-key"];
+const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
 class Logger {
 	private _level: LogLevel = "off";
 	private _logDir = "";
 	private _initialized = false;
+	private _lastCleanupAt = 0;
+	private _pendingLines: string[] = [];
+	private _flushTimer: NodeJS.Timeout | undefined;
+	private _writing = false;
 
 	/**
 	 * Initialize the logger: read config, ensure log directory exists.
@@ -72,8 +77,9 @@ class Logger {
 	 */
 	sanitizeHeaders(headers: Record<string, string>): Record<string, string> {
 		const sanitized: Record<string, string> = {};
+		const sensitiveKeys = new Set(SENSITIVE_HEADER_KEYS.map((key) => key.toLowerCase()));
 		for (const [key, value] of Object.entries(headers)) {
-			if (SENSITIVE_HEADER_KEYS.includes(key)) {
+			if (sensitiveKeys.has(key.toLowerCase())) {
 				// Extract the token part after "Bearer " if present
 				const tokenPrefix = value.startsWith("Bearer ") ? "Bearer " : "";
 				const token = value.startsWith("Bearer ") ? value.slice(7) : value;
@@ -133,14 +139,47 @@ class Logger {
 		};
 
 		const line = JSON.stringify(logEntry) + "\n";
-		const filePath = this.getLogFilePath();
+		this._pendingLines.push(line);
+		// Batch writes so a streaming response does not issue one synchronous fs call per SSE chunk.
+		if (!this._flushTimer) {
+			this._flushTimer = setTimeout(() => {
+				this._flushTimer = undefined;
+				void this.flush();
+			}, 50);
+		}
+	}
 
+	private async flush(): Promise<void> {
+		if (this._writing || this._pendingLines.length === 0) {
+			return;
+		}
+		this._writing = true;
+		const lines = this._pendingLines.join("");
+		this._pendingLines = [];
+		const filePath = this.getLogFilePath();
 		try {
-			fs.appendFileSync(filePath, line, "utf8");
-			this.cleanOldLogs();
+			await fs.promises.appendFile(filePath, lines, "utf8");
+			this.maybeCleanOldLogs();
 		} catch (e) {
 			console.error("[ModelBridge Logger] Failed to write log:", e);
+		} finally {
+			this._writing = false;
+			if (this._pendingLines.length > 0 && !this._flushTimer) {
+				this._flushTimer = setTimeout(() => {
+					this._flushTimer = undefined;
+					void this.flush();
+				}, 50);
+			}
 		}
+	}
+
+	private maybeCleanOldLogs(): void {
+		const now = Date.now();
+		if (now - this._lastCleanupAt < CLEANUP_INTERVAL_MS) {
+			return;
+		}
+		this._lastCleanupAt = now;
+		this.cleanOldLogs();
 	}
 
 	private cleanOldLogs(): void {

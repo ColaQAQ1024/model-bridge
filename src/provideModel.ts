@@ -17,6 +17,15 @@ import { logger } from "./logger";
 const DEFAULT_CONTEXT_LENGTH = 128000;
 const DEFAULT_MAX_TOKENS = 4096;
 const EXTENSION_LABEL = "Model Bridge";
+const MODELS_CACHE_TTL_MS = 30_000;
+const MODELS_FETCH_TIMEOUT_MS = 15_000;
+
+let modelsCache: { key: string; at: number; models: HFModelItem[] } | undefined;
+
+/** Drop the cached `/models` listing, e.g. after the user edits configuration. */
+export function invalidateModelsCache(): void {
+	modelsCache = undefined;
+}
 
 /**
  * A model needs room for at least this many input tokens. Anything less makes the prompt
@@ -157,7 +166,14 @@ export async function prepareLanguageModelChatInformation(
 		if (!BASE_URL || !BASE_URL.startsWith("http")) {
 			throw new Error(`Base URL 配置无效，请填写以 http 开头的地址。`);
 		}
-		const { models } = await fetchModels(BASE_URL, apiKey);
+		const cacheKey = `${BASE_URL}|${apiKey.slice(-8)}`;
+		let models: HFModelItem[];
+		if (modelsCache && modelsCache.key === cacheKey && Date.now() - modelsCache.at < MODELS_CACHE_TTL_MS) {
+			models = modelsCache.models;
+		} else {
+			({ models } = await fetchModels(BASE_URL, apiKey));
+			modelsCache = { key: cacheKey, at: Date.now(), models };
+		}
 
 		infos = models.flatMap((m) => {
 			const providers = m?.providers ?? [];
@@ -247,6 +263,7 @@ export async function fetchModels(
 		const resp = await fetch(`${baseUrl.replace(/\/+$/, "")}/models`, {
 			method: "GET",
 			headers,
+			signal: AbortSignal.timeout(MODELS_FETCH_TIMEOUT_MS),
 		});
 		if (!resp.ok) {
 			let text = "";

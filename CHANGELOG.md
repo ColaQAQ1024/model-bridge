@@ -13,6 +13,18 @@
 - Fix: Hand-written models fill in missing catalog metadata without overriding values set in `modelbridge.models`.
 - Fix: Model ids written with dots (for example `claude-haiku-5.5`) now match catalog entries written with hyphens.
 
+## 0.5.0 (2026-12-18)
+
+- Feat: Make `prompt_cache_key` conversation-stable (derived from the host conversation id or the first user message) so each chat keeps its own gateway/prompt-cache bucket, and send `store: false` by default on the Responses API.
+- Feat: Support request cancellation end to end. `AbortSignal` is passed to every request and stream read, retry backoff and throttle delays are abortable, and cancelled requests surface as `CancellationError`.
+- Feat: Respect `Retry-After` / `retry-after-ms` when retrying and classify failures by HTTP status instead of message text.
+- Fix: Responses streams now handle `response.incomplete` and `response.failed` (including usage capture), empty `function_call_arguments.done` events no longer erase streamed arguments, multiple system messages are merged instead of overwritten, and item ids are deterministic per input.
+- Fix: Anthropic streams capture `message_start` usage (input and cache read/write tokens) and merge it with `message_delta`, so cache hits are reported correctly.
+- Fix: Sort tool definitions so the request prefix stays byte-stable across turns.
+- Perf: Batch logger writes asynchronously, rate-limit old-log cleanup, make header redaction case-insensitive, and count streamed tokens incrementally instead of re-tokenizing the whole output.
+- Feat: Cache `/models` listings for 30 seconds with a timeout, and fire `onDidChangeLanguageModelChatInformation` (debounced) when model configuration changes.
+- Tests: Add protocol stream, prompt cache key and retry helper unit tests.
+
 ## 0.4.3 (2026-12-04)
 
 - Fix: Models whose `max_completion_tokens` (or `max_tokens`) consumed the whole `context_length`—including configs that set both to the same value—were registered with a single input token, so every request failed with "static system messages and tool definitions exceed this model's context budget". The output budget is now trimmed to at most 75% of the context window so the prompt always keeps a usable slice. Configurations that already left room are unaffected.

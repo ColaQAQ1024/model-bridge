@@ -25,7 +25,7 @@
 		"type": "git",
 		"url": "https://github.com/ColaQAQ1024/model-bridge"
 	},
-	"version": "0.4.3",
+	"version": "0.5.0",
 	"engines": {
 		"vscode": "^1.120.0"
 	},

@@ -13,9 +13,10 @@ import type { HFModelItem } from "./types";
 
 import type { OllamaRequestBody } from "./ollama/ollamaTypes";
 
-import { parseModelId, createRetryConfig, executeWithRetry, normalizeUserModels } from "./utils";
+import { parseModelId, createRetryConfig, createHttpError, executeWithRetry, normalizeUserModels, sleepUnlessAborted } from "./utils";
 
 import { prepareLanguageModelChatInformation } from "./provideModel";
+import { createPromptCacheKey } from "./promptCacheKey";
 import { countMessageTokens } from "./provideToken";
 import { refreshStatusTooltip, updateContextStatusBar } from "./statusBar";
 import { TokenRateTracker } from "./tokenRate";
@@ -38,6 +39,13 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 
 	private readonly _geminiToolCallMetaByCallId = new Map<string, GeminiToolCallMeta>();
 	private readonly _openaiResponsesPreviousResponseIdUnsupportedBaseUrls = new Set<string>();
+	private readonly _onDidChangeLanguageModelChatInformation = new vscode.EventEmitter<void>();
+	readonly onDidChangeLanguageModelChatInformation = this._onDidChangeLanguageModelChatInformation.event;
+
+	/** Notify the host that the picker list may have changed (config edits, credential changes). */
+	notifyModelsChanged(): void {
+		this._onDidChangeLanguageModelChatInformation.fire();
+	}
 
 	static readonly OPENAI_RESPONSES_STATEFUL_MARKER_MIME = "application/vnd.modelbridge.stateful-marker";
 
@@ -95,6 +103,14 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 		progress: Progress<LanguageModelResponsePart2>,
 		token: CancellationToken
 	): Promise<void> {
+		const abortController = new AbortController();
+		const requestSignal = abortController.signal;
+		const cancelListener = token.onCancellationRequested(() => {
+			abortController.abort(new Error("Request cancelled"));
+		});
+		if (token.isCancellationRequested) {
+			abortController.abort(new Error("Request cancelled"));
+		}
 		const rateTracker = new TokenRateTracker(this.statusBarItem);
 		const trackingProgress: Progress<LanguageModelResponsePart2> = {
 			report: (part) => {
@@ -153,8 +169,8 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 				includeReasoningInRequest: um?.include_reasoning_in_request ?? false,
 			};
 
-			// Update Token Usage
-			updateContextStatusBar(messages, options.tools, model, this.statusBarItem, modelConfig);
+			// Update Token Usage (background: a large history can take a while to tokenize)
+			void updateContextStatusBar(messages, options.tools, model, this.statusBarItem, modelConfig);
 
 			// Apply delay between consecutive requests
 			const modelDelay = um?.delay;
@@ -170,12 +186,7 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 						elapsed,
 						remainingDelay,
 					});
-					await new Promise<void>((resolve) => {
-						const timeout = setTimeout(() => {
-							clearTimeout(timeout);
-							resolve();
-						}, remainingDelay);
-					});
+					await sleepUnlessAborted(remainingDelay, requestSignal);
 				}
 			}
 
@@ -231,18 +242,20 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 						method: "POST",
 						headers: requestHeaders,
 						body: JSON.stringify(ollamaRequestBody),
+						signal: requestSignal,
 					});
 
 					if (!res.ok) {
 						const errorText = await res.text();
 						console.error("[Ollama Provider] Ollama API error response", errorText);
-						throw new Error(
-							`Ollama API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`
+						throw createHttpError(
+							`Ollama API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`,
+							res
 						);
 					}
 
 					return res;
-				}, retryConfig);
+				}, retryConfig, requestSignal);
 
 				if (!response.body) {
 					throw new Error("No response body from Ollama API");
@@ -274,18 +287,20 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 						method: "POST",
 						headers: requestHeaders,
 						body: JSON.stringify(requestBody),
+						signal: requestSignal,
 					});
 
 					if (!res.ok) {
 						const errorText = await res.text();
 						console.error("[Anthropic Provider] Anthropic API error response", errorText);
-						throw new Error(
-							`Anthropic API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`
+						throw createHttpError(
+							`Anthropic API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`,
+							res
 						);
 					}
 
 					return res;
-				}, retryConfig);
+				}, retryConfig, requestSignal);
 
 				if (!response.body) {
 					throw new Error("No response body from Anthropic API");
@@ -327,10 +342,14 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 
 				requestBody = openaiResponsesApi.prepareRequestBody(requestBody, um, options);
 
-				// Add prompt_cache_key to enable OpenAI prompt caching.
-				// Without this parameter, cached_tokens is always 0 even with identical requests.
+				// Add a conversation-stable prompt_cache_key to enable OpenAI prompt caching and
+				// keep each chat on its own gateway/prompt-cache bucket.
 				if (!requestBody.prompt_cache_key) {
-					requestBody.prompt_cache_key = `modelbridge-${parsedModelId.baseId}`;
+					requestBody.prompt_cache_key = createPromptCacheKey(parsedModelId.baseId, messages, options);
+				}
+				// Stateful Responses features are opt-in; don't let the gateway retain prompts by accident.
+				if (requestBody.store === undefined && um?.extra?.store === undefined) {
+					requestBody.store = false;
 				}
 				// send Responses API request with retry
 				const url = `${normalizedBaseUrl}/responses`;
@@ -351,20 +370,19 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 							method: "POST",
 							headers: requestHeaders,
 							body: JSON.stringify(body),
+							signal: requestSignal,
 						});
 
 						if (!res.ok) {
 							const errorText = await res.text();
-							const error = new Error(
-								`Responses API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`
+							throw createHttpError(
+								`Responses API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`,
+								res
 							);
-							(error as { status?: number; errorText?: string }).status = res.status;
-							(error as { status?: number; errorText?: string }).errorText = errorText;
-							throw error;
 						}
 
 						return res;
-					}, retryConfig);
+					}, retryConfig, requestSignal);
 
 				let response: Response;
 				try {
@@ -387,6 +405,12 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 						stream: true,
 					};
 					fallbackBody = openaiResponsesApi.prepareRequestBody(fallbackBody, um, options);
+					if (!fallbackBody.prompt_cache_key) {
+						fallbackBody.prompt_cache_key = requestBody.prompt_cache_key;
+					}
+					if (fallbackBody.store === undefined && um?.extra?.store === undefined) {
+						fallbackBody.store = false;
+					}
 					delete fallbackBody.previous_response_id;
 					response = await sendRequest(fallbackBody);
 				}
@@ -445,18 +469,20 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 						method: "POST",
 						headers: requestHeaders,
 						body: JSON.stringify(requestBody),
+						signal: requestSignal,
 					});
 
 					if (!res.ok) {
 						const errorText = await res.text();
 						console.error("[Gemini Provider] Gemini API error response", errorText);
-						throw new Error(
-							`Gemini API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`
+						throw createHttpError(
+							`Gemini API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`,
+							res
 						);
 					}
 
 					return res;
-				}, retryConfig);
+				}, retryConfig, requestSignal);
 
 				if (!response.body) {
 					throw new Error("No response body from Gemini API");
@@ -484,18 +510,20 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 						method: "POST",
 						headers: requestHeaders,
 						body: JSON.stringify(requestBody),
+						signal: requestSignal,
 					});
 
 					if (!res.ok) {
 						const errorText = await res.text();
 						console.error("[OAI Compatible Model Provider] OAI Compatible API error response", errorText);
-						throw new Error(
-							`OAI Compatible API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`
+						throw createHttpError(
+							`OAI Compatible API error: [${res.status}] ${res.statusText}${errorText ? `\n${errorText}` : ""}\nURL: ${url}`,
+							res
 						);
 					}
 
 					return res;
-				}, retryConfig);
+				}, retryConfig, requestSignal);
 
 				if (!response.body) {
 					throw new Error("No response body from OAI Compatible API");
@@ -503,6 +531,10 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 				await openaiApi.processStreamingResponse(response.body, trackingProgress, token);
 			}
 		} catch (err) {
+			if (requestSignal.aborted) {
+				logger.info("request.cancelled", { modelId: model.id });
+				throw new vscode.CancellationError();
+			}
 			console.error("[OAI Compatible Model Provider] Chat request failed", {
 				modelId: model.id,
 				messageCount: messages.length,
@@ -516,6 +548,7 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 			});
 			throw err;
 		} finally {
+			cancelListener.dispose();
 			const durationMs = Date.now() - requestStartTime;
 			logger.info("request.end", { modelId: model.id, durationMs });
 			// Update last request time after successful completion

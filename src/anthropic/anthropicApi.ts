@@ -80,6 +80,7 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 		modelConfig: { includeReasoningInRequest: boolean }
 	): AnthropicMessage[] {
 		const out: AnthropicMessage[] = [];
+		const systemParts: string[] = [];
 
 		for (const m of messages) {
 			const role = mapRole(m);
@@ -141,7 +142,7 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 			// Handle system messages separately (Anthropic uses top-level system field)
 			if (role === "system") {
 				if (joinedText) {
-					this._systemContent = joinedText;
+					systemParts.push(joinedText);
 				}
 				continue;
 			}
@@ -217,6 +218,10 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 					content: contentBlocks,
 				});
 			}
+		}
+
+		if (systemParts.length > 0) {
+			this._systemContent = systemParts.join("\n\n");
 		}
 
 		return out;
@@ -494,6 +499,39 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 		}
 	}
 
+	private captureUsageFromAnthropic(usage: {
+		input_tokens?: number;
+		output_tokens?: number;
+		cache_creation_input_tokens?: number;
+		cache_read_input_tokens?: number;
+	}): void {
+		const finite = (value: unknown): number | undefined => (Number.isFinite(value) ? (value as number) : undefined);
+		const hasPromptFields =
+			usage.input_tokens !== undefined ||
+			usage.cache_creation_input_tokens !== undefined ||
+			usage.cache_read_input_tokens !== undefined;
+		let promptTokens = this._usage?.prompt_tokens ?? 0;
+		let cachedTokens = this._usage?.prompt_tokens_details?.cached_tokens ?? 0;
+		if (hasPromptFields) {
+			// Anthropic: prompt_tokens = input_tokens + cache_creation_input_tokens + cache_read_input_tokens
+			const inputTokens = finite(usage.input_tokens) ?? 0;
+			const cacheCreateTokens = finite(usage.cache_creation_input_tokens) ?? 0;
+			const cacheReadTokens = finite(usage.cache_read_input_tokens) ?? 0;
+			promptTokens = inputTokens + cacheCreateTokens + cacheReadTokens;
+			cachedTokens = cacheReadTokens;
+		}
+		const completionTokens = finite(usage.output_tokens) ?? (this._usage?.completion_tokens ?? 0);
+		this._usage = {
+			prompt_tokens: promptTokens,
+			completion_tokens: completionTokens,
+			total_tokens: promptTokens + completionTokens,
+			prompt_tokens_details: {
+				cached_tokens: cachedTokens,
+			},
+		};
+		logger.debug("usage.capture", { modelId: this._modelId, usage: this._usage });
+	}
+
 	/**
 	 * Process a single Anthropic streaming chunk.
 	 * @param chunk Parsed Anthropic stream chunk.
@@ -518,28 +556,19 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 		}
 
 		if (chunk.type === "message_start" && chunk.message) {
-			// Extract message metadata (id, model, etc.)
-			// Could store for later use, but not required for basic streaming
+			// Claude reports the input side (including cache reads/writes) in message_start;
+			// message_delta then only carries the completed output token count.
+			const usage = chunk.message.usage;
+			if (usage) {
+				this.captureUsageFromAnthropic(usage);
+			}
 			return;
 		}
 
 		if (chunk.type === "message_delta") {
-			// Capture usage from message_delta
+			// Capture usage from message_delta and keep any prompt-side counts from message_start.
 			if (chunk.usage) {
-				// Anthropic: prompt_tokens = input_tokens + cache_creation_input_tokens + cache_read_input_tokens
-				const inputTokens = chunk.usage.input_tokens ?? 0;
-				const cacheCreateTokens = chunk.usage.cache_creation_input_tokens ?? 0;
-				const cacheReadTokens = chunk.usage.cache_read_input_tokens ?? 0;
-				const promptTokens = inputTokens + cacheCreateTokens + cacheReadTokens;
-				this._usage = {
-					prompt_tokens: promptTokens,
-					completion_tokens: chunk.usage.output_tokens ?? 0,
-					total_tokens: promptTokens + (chunk.usage.output_tokens ?? 0),
-					prompt_tokens_details: {
-						cached_tokens: cacheReadTokens,
-					},
-				};
-				logger.debug("usage.capture", { modelId: this._modelId, usage: this._usage });
+				this.captureUsageFromAnthropic(chunk.usage);
 			}
 			return;
 		}
@@ -604,7 +633,8 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 		systemPrompt: string,
 		messages: { role: string; content: string }[],
 		baseUrl: string,
-		apiKey: string
+		apiKey: string,
+		signal?: AbortSignal
 	): AsyncGenerator<{ type: "text"; text: string }> {
 		// For Anthropic, we need to separate system prompt from messages
 		const anthropicMessages: AnthropicMessage[] = messages.map((m) => ({
@@ -635,6 +665,7 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 			method: "POST",
 			headers,
 			body: JSON.stringify(requestBody),
+			signal,
 		});
 
 		if (!response.ok) {
@@ -653,6 +684,9 @@ export class AnthropicApi extends CommonApi<AnthropicMessage, AnthropicRequestBo
 
 		try {
 			while (true) {
+				if (signal?.aborted) {
+					break;
+				}
 				const { done, value } = await reader.read();
 				if (done) break;
 

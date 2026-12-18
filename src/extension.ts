@@ -4,6 +4,7 @@ import type { HFModelItem } from "./types";
 import { initStatusBar } from "./statusBar";
 import { ConfigViewPanel } from "./views/configView";
 import { logger } from "./logger";
+import { invalidateModelsCache } from "./provideModel";
 import { normalizeUserModels } from "./utils";
 import { abortCommitGeneration, generateCommitMsg } from "./gitCommit/commitMessageGenerator";
 import { TokenizerManager } from "./tokenizer/tokenizerManager";
@@ -116,12 +117,31 @@ export function activate(context: vscode.ExtensionContext) {
 	);
 
 	// Watch for logLevel configuration changes
+	let modelsChangedTimer: NodeJS.Timeout | undefined;
 	context.subscriptions.push(
 		vscode.workspace.onDidChangeConfiguration((e) => {
 			if (e.affectsConfiguration("modelbridge.logLevel")) {
 				logger.reloadConfig();
 			}
-		})
+			if (e.affectsConfiguration("modelbridge.models") || e.affectsConfiguration("modelbridge.baseUrl")) {
+				if (modelsChangedTimer) {
+					clearTimeout(modelsChangedTimer);
+				}
+				modelsChangedTimer = setTimeout(() => {
+					modelsChangedTimer = undefined;
+					invalidateModelsCache();
+					provider.notifyModelsChanged();
+				}, 400);
+			}
+		}),
+		{
+			dispose: () => {
+				if (modelsChangedTimer) {
+					clearTimeout(modelsChangedTimer);
+					modelsChangedTimer = undefined;
+				}
+			},
+		}
 	);
 }
 

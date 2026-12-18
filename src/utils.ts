@@ -121,7 +121,9 @@ export function convertToolsToOpenAI(options?: vscode.ProvideLanguageModelChatRe
 					parameters: params,
 				},
 			} satisfies OpenAIFunctionToolDef;
-		});
+		})
+		// Keep the tool prefix byte-stable across turns; VS Code does not guarantee tool order.
+		.sort((a, b) => a.function.name.localeCompare(b.function.name));
 
 	let tool_choice: "auto" | { type: "function"; function: { name: string } } = "auto";
 	if (options?.toolMode === vscode.LanguageModelChatToolMode.Required) {
@@ -281,7 +283,73 @@ export function createRetryConfig(): RetryConfig {
  * @param token Cancellation token
  * @returns Result of the function execution
  */
-export async function executeWithRetry<T>(fn: () => Promise<T>, retryConfig: RetryConfig): Promise<T> {
+export interface HttpError extends Error {
+	status?: number;
+	retryAfterMs?: number;
+	errorText?: string;
+}
+
+/**
+ * Parse the retry delay a server asked for (`retry-after-ms` or `retry-after`).
+ */
+export function getRetryAfterMs(headers: Headers): number | undefined {
+	const msHeader = headers.get("retry-after-ms");
+	if (msHeader) {
+		const ms = Number(msHeader);
+		if (Number.isFinite(ms) && ms >= 0) {
+			return ms;
+		}
+	}
+	const after = headers.get("retry-after");
+	if (!after) {
+		return undefined;
+	}
+	const seconds = Number(after);
+	if (Number.isFinite(seconds) && seconds >= 0) {
+		return seconds * 1000;
+	}
+	const date = Date.parse(after);
+	if (!Number.isNaN(date)) {
+		return Math.max(0, date - Date.now());
+	}
+	return undefined;
+}
+
+export function createHttpError(message: string, response: Response): HttpError {
+	const error = new Error(message) as HttpError;
+	error.status = response.status;
+	const retryAfterMs = getRetryAfterMs(response.headers);
+	if (retryAfterMs !== undefined) {
+		error.retryAfterMs = retryAfterMs;
+	}
+	return error;
+}
+
+export function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+	if (!signal) {
+		return new Promise((resolve) => setTimeout(resolve, ms));
+	}
+	if (signal.aborted) {
+		return Promise.reject(signal.reason ?? new Error("Aborted"));
+	}
+	return new Promise((resolve, reject) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal.reason ?? new Error("Aborted"));
+		};
+		const timer = setTimeout(() => {
+			signal.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+export async function executeWithRetry<T>(
+	fn: () => Promise<T>,
+	retryConfig: RetryConfig,
+	signal?: AbortSignal
+): Promise<T> {
 	if (!retryConfig.enabled) {
 		return await fn();
 	}
@@ -295,13 +363,23 @@ export async function executeWithRetry<T>(fn: () => Promise<T>, retryConfig: Ret
 	let lastError: Error | undefined;
 
 	for (let attempt = 0; attempt <= maxAttempts; attempt++) {
+		if (signal?.aborted) {
+			throw signal.reason ?? new Error("Aborted");
+		}
 		try {
 			return await fn();
 		} catch (error) {
 			lastError = error instanceof Error ? error : new Error(String(error));
 
-			// Check if error is retryable based on status codes
-			const isRetryableStatusError = retryableStatusCodes.some((code) => lastError?.message.includes(`[${code}]`));
+			if (signal?.aborted) {
+				throw lastError;
+			}
+
+			const status = (lastError as HttpError).status;
+			const isRetryableStatusError =
+				typeof status === "number"
+					? retryableStatusCodes.includes(status)
+					: retryableStatusCodes.some((code) => lastError?.message.includes(`[${code}]`));
 			// Check if error is retryable based on network error patterns
 			const isRetryableNetworkError = networkErrorPatterns.some((pattern) => lastError?.message.includes(pattern));
 			const isRetryableError = isRetryableStatusError || isRetryableNetworkError;
@@ -310,8 +388,14 @@ export async function executeWithRetry<T>(fn: () => Promise<T>, retryConfig: Ret
 				throw lastError;
 			}
 
-			// Exponential backoff: interval doubles each attempt, capped at 60s
-			const delayMs = Math.min(baseIntervalMs * Math.pow(RETRY_BACKOFF_FACTOR, attempt), RETRY_MAX_INTERVAL_MS);
+			// Exponential backoff: interval doubles each attempt, capped at 60s.
+			// A server-supplied Retry-After wins over the local backoff.
+			const backoffMs = Math.min(baseIntervalMs * Math.pow(RETRY_BACKOFF_FACTOR, attempt), RETRY_MAX_INTERVAL_MS);
+			const retryAfterMs = (lastError as HttpError).retryAfterMs;
+			const delayMs = Math.min(
+				typeof retryAfterMs === "number" && retryAfterMs >= 0 ? retryAfterMs : backoffMs,
+				RETRY_MAX_INTERVAL_MS
+			);
 
 			logger.warn("retry.attempt", {
 				attempt: attempt + 1,
@@ -327,7 +411,7 @@ export async function executeWithRetry<T>(fn: () => Promise<T>, retryConfig: Ret
 			);
 
 			// Wait for the calculated interval before retrying
-			await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+			await sleepUnlessAborted(delayMs, signal);
 		}
 	}
 
