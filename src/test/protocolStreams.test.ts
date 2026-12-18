@@ -2,7 +2,7 @@ import * as assert from "assert";
 import * as vscode from "vscode";
 import { AnthropicApi } from "../anthropic/anthropicApi";
 import { OpenaiResponsesApi } from "../openai/openaiResponsesApi";
-import { createPromptCacheKey } from "../promptCacheKey";
+import { createConversationId, createPromptCacheKey, withSessionIdHeader } from "../promptCacheKey";
 import { CustomDataPartMimeTypes } from "../types";
 import { convertToolsToOpenAI, getRetryAfterMs } from "../utils";
 
@@ -203,6 +203,24 @@ suite("prompt cache key and retry helpers", () => {
 			tools?.map((t) => t.function.name),
 			["alpha", "zebra"]
 		);
+	});
+
+	test("derives the session header from the same conversation id as the cache key", () => {
+		const messages = [{ role: 1, content: [new vscode.LanguageModelTextPart("hello")] }] as never;
+		const headers = withSessionIdHeader({ Authorization: "Bearer k" }, createConversationId("gpt-test", messages));
+
+		assert.strictEqual(headers.session_id, createPromptCacheKey("gpt-test", messages));
+		assert.strictEqual(headers.Authorization, "Bearer k");
+	});
+
+	test("does not override an explicit session header in any casing", () => {
+		const snake = withSessionIdHeader({ Session_Id: "custom" }, "generated");
+		const hyphen = withSessionIdHeader({ "session-id": "custom" }, "generated");
+
+		assert.strictEqual(snake.Session_Id, "custom");
+		assert.strictEqual(snake.session_id, undefined);
+		assert.strictEqual(hyphen["session-id"], "custom");
+		assert.strictEqual(hyphen.session_id, undefined);
 	});
 
 	test("parses Retry-After forms", () => {

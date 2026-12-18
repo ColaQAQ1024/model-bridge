@@ -16,7 +16,7 @@ import type { OllamaRequestBody } from "./ollama/ollamaTypes";
 import { parseModelId, createRetryConfig, createHttpError, executeWithRetry, normalizeUserModels, sleepUnlessAborted } from "./utils";
 
 import { prepareLanguageModelChatInformation } from "./provideModel";
-import { createPromptCacheKey } from "./promptCacheKey";
+import { createConversationId, withSessionIdHeader } from "./promptCacheKey";
 import { countMessageTokens } from "./provideToken";
 import { refreshStatusTooltip, updateContextStatusBar } from "./statusBar";
 import { TokenRateTracker } from "./tokenRate";
@@ -342,15 +342,24 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 
 				requestBody = openaiResponsesApi.prepareRequestBody(requestBody, um, options);
 
-				// Add a conversation-stable prompt_cache_key to enable OpenAI prompt caching and
-				// keep each chat on its own gateway/prompt-cache bucket.
+				// A conversation-stable id drives both the gateway's channel affinity
+				// (prompt_cache_key) and the Codex-compatible session header the gateway passes
+				// upstream. Sending only the body key keeps channel affinity but still misses the
+				// upstream prompt cache whenever the channel holds more than one key/backend.
+				const conversationId = createConversationId(parsedModelId.baseId, messages, options);
 				if (!requestBody.prompt_cache_key) {
-					requestBody.prompt_cache_key = createPromptCacheKey(parsedModelId.baseId, messages, options);
+					requestBody.prompt_cache_key = conversationId;
 				}
 				// Stateful Responses features are opt-in; don't let the gateway retain prompts by accident.
 				if (requestBody.store === undefined && um?.extra?.store === undefined) {
 					requestBody.store = false;
 				}
+				const responsesHeaders = withSessionIdHeader(
+					requestHeaders,
+					typeof requestBody.prompt_cache_key === "string" && requestBody.prompt_cache_key
+						? requestBody.prompt_cache_key
+						: conversationId
+				);
 				// send Responses API request with retry
 				const url = `${normalizedBaseUrl}/responses`;
 				logger.debug("request.body", { url, requestBody });
@@ -368,7 +377,7 @@ export class HuggingFaceChatModelProvider implements LanguageModelChatProvider {
 					await executeWithRetry(async () => {
 						const res = await fetch(url, {
 							method: "POST",
-							headers: requestHeaders,
+							headers: responsesHeaders,
 							body: JSON.stringify(body),
 							signal: requestSignal,
 						});

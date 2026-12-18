@@ -13,6 +13,11 @@
 - Fix: Hand-written models fill in missing catalog metadata without overriding values set in `modelbridge.models`.
 - Fix: Model ids written with dots (for example `claude-haiku-5.5`) now match catalog entries written with hyphens.
 
+## 0.5.1 (2026-12-18)
+
+- Fix: Send a Codex-compatible `session_id` request header alongside `prompt_cache_key` on OpenAI Responses requests. Gateways such as new-api forward both headers to the upstream Codex backend; sending only the body key kept gateway channel affinity but still missed the upstream prompt cache. Verified against new-api: growing conversations went from mostly 0 cached tokens to 21820/21840 and 21837/21857 cached tokens from the second request on. An explicit `session_id`/`session-id` header in the model's custom headers is left untouched.
+- Tests: Add unit tests for the session header derivation and custom-header override.
+
 ## 0.5.0 (2026-12-18)
 
 - Feat: Make `prompt_cache_key` conversation-stable (derived from the host conversation id or the first user message) so each chat keeps its own gateway/prompt-cache bucket, and send `store: false` by default on the Responses API.
